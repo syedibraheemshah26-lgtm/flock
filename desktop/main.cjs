@@ -17,6 +17,7 @@ const settingsFile = path.join(dataRoot, 'desktop.json');
 let server = null;
 let win = null;
 let port = 0;
+const https = require('https');
 
 function readSettings() {
   try {
@@ -130,6 +131,54 @@ function createWindow() {
   win.on('closed', () => { win = null; });
 }
 
+function fetchJson(url) {
+  return new Promise((resolve, reject) => {
+    https.get(url, { headers: { 'User-Agent': 'Flock', 'Accept': 'application/vnd.github+json' } }, (res) => {
+      let data = '';
+      res.on('data', (c) => { data += c; });
+      res.on('end', () => {
+        try { resolve(JSON.parse(data)); } catch (e) { reject(e); }
+      });
+    }).on('error', reject);
+  });
+}
+
+async function checkForUpdates(manual) {
+  const settings = readSettings();
+  try {
+    const rel = await fetchJson('https://api.github.com/repos/syedibraheemshah26-lgtm/flock/releases/tags/desktop-app');
+    const assets = rel.assets || [];
+    const asset = assets.find((a) => /Setup\.exe$/i.test(a.name)) || assets[0];
+    if (!asset) { if (manual) dialog.showMessageBox({ type: 'info', title: 'Flock', message: 'No update found.' }); return; }
+    const updated = rel.published_at || asset.updated_at || '';
+    if (!manual && settings.lastDesktopUpdate === updated) return;
+    const choice = await dialog.showMessageBox({
+      type: 'question',
+      title: 'Flock update',
+      message: manual ? 'Check for updates?' : 'A new version of Flock is available.',
+      detail: asset.name,
+      buttons: ['Update now', 'Later'],
+      defaultId: 0,
+    });
+    if (choice.response !== 0) return;
+    const tmp = path.join(app.getPath('temp'), asset.name);
+    await new Promise((resolve, reject) => {
+      const file = fs.createWriteStream(tmp);
+      https.get(asset.browser_download_url, { headers: { 'User-Agent': 'Flock' } }, (res) => {
+        res.pipe(file);
+        file.on('finish', () => { file.close(); resolve(); });
+      }).on('error', (e) => { fs.unlink(tmp, () => {}); reject(e); });
+    });
+    writeSettings({ ...settings, lastDesktopUpdate: updated });
+    // Run installer silently, then quit.
+    const child = require('child_process').spawn(tmp, ['/S'], { detached: true, stdio: 'ignore' });
+    child.unref();
+    app.quit();
+  } catch (err) {
+    if (manual) dialog.showErrorBox('Update check failed', String(err && err.message ? err.message : err));
+  }
+}
+
 function buildMenu() {
   const lan = Boolean(readSettings().lan);
   const template = [
@@ -140,6 +189,7 @@ function buildMenu() {
         { label: 'Open in browser', click: () => shell.openExternal(`http://127.0.0.1:${port}/`) },
         { label: 'Show data folder', click: () => shell.openPath(dataRoot) },
         { label: 'Show log', click: () => shell.openPath(logFile) },
+        { label: 'Check for updates', click: () => { void checkForUpdates(true); } },
         { type: 'separator' },
         { role: process.platform === 'darwin' ? 'close' : 'quit' },
       ],
@@ -210,6 +260,8 @@ app.whenReady().then(async () => {
     await startServer();
     buildMenu();
     createWindow();
+    // Auto-check for updates shortly after launch.
+    setTimeout(() => { void checkForUpdates(false); }, 5000);
   } catch (err) {
     dialog.showErrorBox('Flock could not start', String(err && err.message ? err.message : err));
     app.quit();

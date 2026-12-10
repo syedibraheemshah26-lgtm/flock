@@ -524,11 +524,23 @@ function SettingsPanel({ project }: { project?: Project }) {
         {project ? <div className="hint">Project folder: <code>{project.folder}</code></div> : null}
         <div className="row">
           <button className="btn tiny" onClick={() => { void api.post(`/api/projects/${project?.id}/open-editor`); }}>Open the folder</button>
+          <button className="btn tiny" onClick={async () => {
+            if (!project?.id) return;
+            try {
+              const r = await api.post<{ ok: boolean; text: string }>(`/api/projects/${project.id}/build-map`);
+              alert(r.text);
+            } catch (e) { alert(String(e)); }
+          }}>Build project map</button>
           <button className="btn tiny" onClick={() => ui.openPanel('remote')}>Remote control</button>
           <button className="btn tiny" onClick={() => ui.openPanel('trash')}>Deleted items</button>
           <button className="btn tiny" onClick={() => ui.openPanel('skills')}>Skills</button>
           <button className="btn tiny" onClick={() => ui.openPanel('providers')}>Models</button>
           <button className="btn tiny ghost" onClick={() => ui.openPanel('help')}>Help</button>
+          <button className="btn tiny" onClick={() => {
+            const native = (window as unknown as { FlockNative?: { checkForUpdates: () => void } }).FlockNative;
+            if (native) native.checkForUpdates();
+            else window.open('https://github.com/syedibraheemshah26-lgtm/flock/releases', '_blank');
+          }}>Check for updates</button>
         </div>
       </div>
     </>

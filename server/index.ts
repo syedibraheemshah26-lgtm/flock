@@ -12,6 +12,7 @@ import { Runner } from './runner';
 import { FLOCK_HOME, newId, now, providerHasKey, setProviderKey, Vault } from './vault';
 import { initStore, storeStats } from './store';
 import { detectEngines, ENGINES, installDir, findNpmCli, hasNpmBinary, runNpmInProcess } from './engines';
+import { buildGraph, graphSummary, hasGraph, hasPython } from './graphify';
 import { skillForStyle, studioPrompt } from './studio';
 import { renderConfig, startCloudRender } from './render';
 import { mountSync, syncOnce, syncSignIn, syncSignOut } from './sync';
@@ -290,6 +291,22 @@ app.post('/api/projects/:id/open-editor', (req, res) => {
   } catch {
     res.json({ ok: false, text: `${cmd} is not installed here. The folder is ${project.folder}.` });
   }
+});
+
+app.get('/api/projects/:id/graph', (req, res) => {
+  const project = vault.project(req.params.id);
+  if (!project) return res.status(404).json({ error: 'not found' });
+  const summary = graphSummary(project.folder);
+  res.json({ exists: Boolean(summary), python: hasPython(), summary });
+});
+
+app.post('/api/projects/:id/build-map', async (req, res) => {
+  const project = vault.project(req.params.id);
+  if (!project) return res.status(404).json({ ok: false, text: 'not found' });
+  if (!hasPython()) return res.json({ ok: false, text: 'Python is not installed on this device. Install Python, then: pip install graphifyy' });
+  const result = await buildGraph(project.folder);
+  res.json(result);
+  emit({ type: 'state' });
 });
 
 app.get('/api/projects/:id/files', (req, res) => {

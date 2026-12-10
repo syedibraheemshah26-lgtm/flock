@@ -12,6 +12,7 @@ import { claudeBin, hasClaudeCli, newId, now, providerKey, type Vault } from './
 import { runOpenAiTurn } from './openai';
 import { engine, engineBin, engineFound, type CliEngine } from './engines';
 import { extractHtml } from './studio';
+import { graphSummary } from './graphify';
 import type { CliEngineId } from '../shared/types';
 
 interface TurnRun {
@@ -444,6 +445,20 @@ export class Runner {
     for (const skill of chat.skills) {
       const body = this.vault.skillBody(skill);
       if (body) bits.push(`# Skill: ${skill}\n\n${body}`);
+    }
+    const project = this.vault.project(chat.projectId);
+    const summary = project?.folder ? graphSummary(project.folder) : null;
+    if (summary) {
+      bits.push([
+        '# Project map (Graphify)',
+        '',
+        `A code graph exists at ${summary.path}.`,
+        `Nodes: ${summary.nodes}, edges: ${summary.edges}, communities: ${summary.communities}.`,
+        summary.topNodes.length ? `Top nodes: ${summary.topNodes.join(', ')}.` : '',
+        '',
+        'Use this graph to answer structural questions (what calls what, what breaks if X changes) instead of re-reading files.',
+        'Query it with grep/jq over graph.json, or run `graphify query "..."`. Only read a source file when you are about to edit it.',
+      ].filter(Boolean).join('\n'));
     }
     if (files.length) bits.push(`# Files the user attached\n\n${files.join('\n')}`);
     bits.push(text);
