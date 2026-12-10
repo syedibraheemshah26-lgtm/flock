@@ -23,7 +23,7 @@ cannot lose them. A render takes one to three minutes.
 
 | Thing | Where |
 |---|---|
-| The repository, as `owner/name` | studio → Render → **GitHub repo** |
+| The render repository, as `owner/name` (a separate repo is fine — it holds the workflow and gets the videos) | studio → Render → **GitHub repo** |
 | The branch that holds the workflow | studio → Render → **Branch** (usually `main`) |
 | A GitHub token | studio → Render → **GitHub token** |
 
@@ -74,6 +74,12 @@ option for a quick check.
   **Stop**, the recording is gone.
 - The file lands in your Downloads folder as a `.webm`.
 - Nothing is uploaded.
+
+## A separate repository for videos
+
+The code ships a ready-made folder for that case: `render-repo/`. It holds the
+workflow, the renderer script and its own README. Push it as the root of a new
+repository, then name that repository in the studio. Nothing else is needed.
 
 ## Run the renderer by hand
 

@@ -267,8 +267,9 @@ export function StudioView() {
               >
                 <b>Cloud render · GitHub</b>
                 <span>
-                  Runs on GitHub, not on this PC. The MP4 goes into your repository as well, so it stays there when
-                  your PC stops. It takes one to three minutes. You need a GitHub token with the workflow right.
+                  Runs on GitHub, not on this PC, in the repository you name below: it holds the render job and keeps
+                  the MP4 too, so the video stays when your PC stops. It takes one to three minutes, and the token needs
+                  the Contents, Actions and Workflows rights on that repository.
                 </span>
               </button>
               <button
@@ -286,7 +287,7 @@ export function StudioView() {
             {where === 'cloud' ? (
               <div className="render-body">
                 <div className="studio-style-form">
-                  <input placeholder="GitHub repo: owner/name" value={ghRepo} onChange={(e) => setGhRepo(e.target.value)} />
+                  <input placeholder="Render repo: owner/name" value={ghRepo} onChange={(e) => setGhRepo(e.target.value)} />
                   <input placeholder="Branch" value={ghBranch} onChange={(e) => setGhBranch(e.target.value)} />
                   <input
                     placeholder={state.hasGithubToken ? 'Token saved · paste a new one to replace it' : 'GitHub token (repo + workflow rights)'}

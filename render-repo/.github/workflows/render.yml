@@ -1,0 +1,79 @@
+name: Render studio shot
+
+# Flock sends a shot here, and this run turns it into an MP4. The video is
+# committed back to the branch, so it stays when the PC that made the shot is
+# off. The Flock instructions live in scripts/render-shot.mjs.
+
+on:
+  workflow_dispatch:
+    inputs:
+      shot:
+        description: Path of the shot HTML in this repository
+        required: true
+      out:
+        description: Path for the finished MP4
+        required: false
+        default: renders/out/shot.mp4
+      fps:
+        description: Frames per second
+        required: false
+        default: '30'
+      seconds:
+        description: Length in seconds
+        required: false
+        default: '8'
+      width:
+        description: Frame width in pixels
+        required: false
+        default: '1920'
+      height:
+        description: Frame height in pixels
+        required: false
+        default: '1080'
+
+permissions:
+  contents: write
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install the frame tools
+        run: |
+          npm install --no-save playwright@1.49.0
+          npx playwright install --with-deps chromium
+          if ! command -v ffmpeg > /dev/null; then
+            sudo apt-get update && sudo apt-get install -y ffmpeg
+          fi
+
+      - name: Render the shot
+        run: |
+          node scripts/render-shot.mjs \
+            --shot "${{ inputs.shot }}" \
+            --out "${{ inputs.out }}" \
+            --fps "${{ inputs.fps }}" \
+            --seconds "${{ inputs.seconds }}" \
+            --width "${{ inputs.width }}" \
+            --height "${{ inputs.height }}"
+
+      - name: Keep the MP4 in the repository
+        run: |
+          git config user.name "Flock render"
+          git config user.email "flock@users.noreply.github.com"
+          git add -A renders
+          git commit -m "Render ${{ inputs.shot }}" || echo "Nothing new to save"
+          git push
+
+      - name: Keep the MP4 as a run file too
+        uses: actions/upload-artifact@v4
+        with:
+          name: render
+          path: ${{ inputs.out }}
+          if-no-files-found: warn
