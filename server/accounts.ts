@@ -4,6 +4,8 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import type { Account, Chat, Usage } from '../shared/types';
 import { FLOCK_HOME, newId, now, type Vault } from './vault';
+import { engine, engineBin } from './engines';
+import type { CliEngineId } from '../shared/types';
 
 // The account stack: each Claude account keeps its own CLAUDE_CONFIG_DIR, so the
 // sign-ins never mix. When a turn hits a usage limit, the account cools down and
@@ -18,14 +20,17 @@ export class AccountStack {
 
   get(id: string): Account | undefined { return this.vault.accounts.find((a) => a.id === id); }
 
-  create(input: { label?: string; plan?: string; token?: string }): Account {
+  create(input: { label?: string; plan?: string; token?: string; engine?: CliEngineId }): Account {
     const id = newId('acct');
-    const configDir = path.join(ACCOUNTS_DIR, id, 'claude');
+    const engineId: CliEngineId = input.engine || 'claude';
+    const configDir = engine(engineId).configDir(path.join(ACCOUNTS_DIR, id));
     fs.mkdirSync(configDir, { recursive: true });
+    const sameEngine = this.vault.accounts.filter((a) => a.engine === engineId).length;
     const account: Account = {
       id,
-      label: input.label?.trim() || `Claude ${this.vault.accounts.length + 1}`,
-      plan: input.plan || 'Max',
+      label: input.label?.trim() || `${engine(engineId).label} ${sameEngine + 1}`,
+      plan: input.plan || 'Free',
+      engine: engineId,
       priority: this.vault.accounts.length,
       enabled: true,
       state: 'needs_login',
@@ -102,15 +107,13 @@ export class AccountStack {
 
   hasCredential(a: Account): boolean {
     if (this.getToken(a)) return true;
+    if (a.engine === 'codex') return fs.existsSync(path.join(a.configDir, 'auth.json'));
+    if (a.engine === 'opencode') return fs.existsSync(path.join(a.configDir, 'data', 'opencode', 'auth.json'));
     return fs.existsSync(path.join(a.configDir, '.credentials.json'));
   }
 
   env(a: Account): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: a.configDir };
-    const token = this.getToken(a);
-    if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
-    delete env.CLAUDECODE;
-    return env;
+    return engine(a.engine || 'claude').env(a.configDir, this.getToken(a));
   }
 
   // --- routing ---------------------------------------------------------------
@@ -118,10 +121,17 @@ export class AccountStack {
     return this.list().filter((a) => a.enabled && a.state === 'ready');
   }
 
+  /** Ready accounts that belong to one engine. */
+  forEngine(engineId: CliEngineId): Account[] {
+    return this.list().filter((a) => (a.engine || 'claude') === engineId);
+  }
+
   /** Ordered accounts to try for this chat. First is the preferred one. */
-  candidates(chat: Chat): Account[] {
-    const ready = this.ready();
-    const pinned = chat.accountId ? this.get(chat.accountId) : undefined;
+  candidates(chat: Chat, engineId?: CliEngineId): Account[] {
+    const want = engineId;
+    const ready = this.ready().filter((a) => !want || (a.engine || 'claude') === want);
+    const pinnedRaw = chat.accountId ? this.get(chat.accountId) : undefined;
+    const pinned = pinnedRaw && (!want || (pinnedRaw.engine || 'claude') === want) ? pinnedRaw : undefined;
     if (chat.pinAccount && pinned && pinned.state === 'ready' && pinned.enabled) return [pinned];
     const out: Account[] = [];
     if (pinned && pinned.state === 'ready' && pinned.enabled) out.push(pinned);
@@ -130,9 +140,11 @@ export class AccountStack {
   }
 
   /** Do any accounts exist at all? Used to explain "no account ready". */
-  diagnose(chat: Chat): string {
-    if (this.vault.accounts.length === 0) return 'No Claude account yet. Add one in the Accounts panel.';
-    const ready = this.ready();
+  diagnose(chat: Chat, engineId: CliEngineId = 'claude'): string {
+    const mine = this.forEngine(engineId);
+    const label = engine(engineId).label;
+    if (mine.length === 0) return `No ${label} account yet. Add one in Agents → Accounts.`;
+    const ready = this.ready().filter((a) => (a.engine || 'claude') === engineId);
     if (ready.length > 0) return '';
     const cooling = this.list().filter((a) => a.state === 'cooling');
     if (cooling.length) {
@@ -189,13 +201,18 @@ export class AccountStack {
     this.emit({ type: 'state' });
   }
 
-  /** Sign in: run `claude setup-token` with this account's config dir. */
+  /** Sign in through the engine's own command, with this account's folder. */
   async login(id: string): Promise<{ ok: boolean; url?: string; text: string }> {
     const a = this.get(id);
     if (!a) return { ok: false, text: 'Unknown account.' };
     fs.mkdirSync(a.configDir, { recursive: true });
+    const def = engine(a.engine || 'claude');
+    if (def.id === 'opencode') {
+      // `opencode auth login` is a full screen app: it cannot run here.
+      return { ok: false, text: `Run this in a terminal:\n\n${def.hint(a.configDir)}\n\nThen press Test.` };
+    }
     return new Promise((resolve) => {
-      const child = spawn('claude', ['setup-token'], { env: this.env(a), cwd: a.configDir });
+      const child = spawn(engineBin(def.id), def.loginArgs, { env: this.env(a), cwd: a.configDir });
       let out = '';
       let url: string | undefined;
       const onData = (chunk: Buffer) => {
@@ -209,7 +226,7 @@ export class AccountStack {
       };
       child.stdout.on('data', onData);
       child.stderr.on('data', onData);
-      child.on('error', () => resolve({ ok: false, text: 'The claude command was not found on this machine.' }));
+      child.on('error', () => resolve({ ok: false, text: `The ${def.command} command was not found on this machine. ${def.install}` }));
       child.on('close', () => {
         if (url) return;
         const ok = this.hasCredential(a);
@@ -231,16 +248,17 @@ export class AccountStack {
   async test(id: string): Promise<{ ok: boolean; text: string }> {
     const a = this.get(id);
     if (!a) return { ok: false, text: 'Unknown account.' };
+    const def = engine(a.engine || 'claude');
     return new Promise((resolve) => {
       const child = spawn(
-        'claude',
-        ['-p', 'Reply with exactly: OK', '--output-format', 'json', '--model', 'haiku'],
+        engineBin(def.id),
+        def.testArgs(),
         { env: this.env(a), cwd: os.tmpdir() },
       );
       let out = '';
       child.stdout.on('data', (c) => (out += c.toString()));
       child.stderr.on('data', (c) => (out += c.toString()));
-      child.on('error', () => resolve({ ok: false, text: 'The claude command was not found on this machine.' }));
+      child.on('error', () => resolve({ ok: false, text: `The ${def.command} command was not found. ${def.install}` }));
       child.on('close', (code) => {
         const limit = parseLimit(out);
         if (limit.limited) {
@@ -253,7 +271,7 @@ export class AccountStack {
           a.lastError = null;
           this.vault.saveAccounts();
           this.changed();
-          resolve({ ok: true, text: 'Sign-in works.' });
+          resolve({ ok: true, text: `${def.label} sign-in works.` });
         } else {
           this.markNeedsLogin(a, out.slice(0, 400));
           resolve({ ok: false, text: out.slice(-500) || `Exit code ${code}` });

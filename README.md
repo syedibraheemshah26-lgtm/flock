@@ -7,10 +7,24 @@ Flock is a new project. It follows the same ideas as Morphy (chats on a canvas,
 projects as folders, notes and cards as files, focus mode, undo a turn), and adds
 its own feature: **a stack of Claude accounts with automatic failover**.
 
+Flock is an app you install on your own computer. See
+[DEPLOY.md](DEPLOY.md) for the desktop build, the phone, and the optional server.
+
 See [FEATURES.md](FEATURES.md) for the full plan, every feature, and what is
-built, simplified or not built.
+built, simplified or not built. See [DEPLOY.md](DEPLOY.md) to put it on a server
+step by step.
 
 ## Run it
+
+As a desktop app for your computer:
+
+```bash
+npm install
+npm run desktop          # build, then open the app window
+npm run desktop:dist     # make an installer in release/
+```
+
+Or in a browser, as a server you open yourself:
 
 ```bash
 npm install
@@ -41,6 +55,26 @@ output and text stream into the card as the CLI emits them.
 No `claude` command on the machine? Flock runs a **demo agent** instead. It writes
 real files, takes real snapshots and can be undone, so the whole app works without
 an account. The badge at the top of the sidebar says `claude` or `demo`.
+
+## Engines: Claude, Codex, OpenCode, or your own model
+
+A chat runs on one **engine**. Pick it in the composer's model pill, or set it when
+you open the panel **Agents**:
+
+| Engine | Free allowance | Sign in |
+|---|---|---|
+| **Claude Code** | your Claude plan, 5-hour window per account | `claude setup-token` |
+| **Codex** | ChatGPT plan limits, free allowance on some plans | `codex login` |
+| **OpenCode** | free daily models (Grok Code, Qwen3 Coder) | `opencode auth login` |
+| **Custom model** | whatever your endpoint allows | API key in Settings |
+| **Demo agent** | none needed | none |
+
+Flock finds each CLI on the PATH, in `node_modules/.bin`, or through
+`FLOCK_CLAUDE_BIN`, `FLOCK_CODEX_BIN` and `FLOCK_OPENCODE_BIN`. If a CLI is
+missing, the engine says *not installed* and gives you the install command.
+
+Every engine has its own account stack, so free daily caps add up: two Codex
+accounts, two opencode accounts and three Claude accounts give seven windows.
 
 ## The account stack
 
@@ -101,6 +135,27 @@ Press **Solo** in the tab bar or the sidebar. Solo gives one agent the whole win
 Solo is the same chat engine as the canvas, so queued messages, steps, undo and
 account failover all work there.
 
+## Animation studio
+
+Press **Studio** in the tab bar, or the Studio button in the sidebar. The studio
+makes short motion graphics as code, so a shot is one HTML file that plays in the
+app and exports to video.
+
+- **Shots** sit in the left rail. Each shot keeps its own style and its own agent.
+- **Styles**: eight built-in looks (Minimal Mono, Neon Grid, Kinetic Type, Retro
+  CRT and more), each with a palette and a note about the motion. **+ Style** adds
+  your own; a custom style is never the default.
+- **Make it**: write what happens. The agent gets the style, the shot rules and
+  the animation skills, then returns one self-contained HTML document.
+- **Change it**: ask for a fix. The agent gets the current shot and edits it.
+- **Save HTML** downloads the shot. **Record** records the stage to WebM
+  (`getDisplayMedia`; pick the window).
+- Skills live in `vault/skills` as `animation-direction`, `motion-rules` and
+  `video-export`, so you can edit the direction rules yourself.
+
+Shots live in `vault/shots/<id>.json`, next to the rest of your work. The demo
+agent makes a real shot too, so the studio works before any account exists.
+
 ## Custom models (OpenAI-compatible)
 
 Settings → **Models** adds any endpoint that speaks the OpenAI chat-completions
@@ -126,23 +181,41 @@ Settings → **Theme** changes the whole look, not just the accent: background,
 panels, lines and text. **Midnight**, **Graphite**, **Dusk**, **Neon**,
 **Daylight** and **Paper**, in dark, light or system mode, with five accents.
 
-## Phone and desktop
+## Desktop app
 
-Flock is an installable web app. Open it in a browser, then:
+Flock runs as a desktop app with its own window. It starts a local server on a
+free port, keeps the vault in your user data folder, and stops when you quit.
 
-- **Android / Chrome**: menu → *Install app* or *Add to Home screen*.
-- **iPhone / Safari**: Share → *Add to Home Screen*.
-- **Desktop Chrome or Edge**: the install icon in the address bar.
+```bash
+npm run desktop          # build and open the app
+npm run desktop:dist     # an installer in release/ (.exe, .dmg, .AppImage)
+```
 
-A service worker keeps the app shell, so the window opens without a network. Your
-agents still need the server.
+Menu → **File → Show data folder** opens the vault, the account sign-ins and the
+log. The ready-made installers are on the Releases page; push a `v*` tag and
+`.github/workflows/desktop.yml` builds all three systems.
 
-For the phone on the same Wi-Fi, open Settings → Remote control and scan the code.
+## Phone
 
-## Cloud hosting
+The phone opens the same app from your computer, so the work stays in one place.
 
-A server build is included. The app makes a good fit for a small VPS or a bot
-host that runs one container, a port and a volume.
+1. Same Wi-Fi for both devices.
+2. Desktop menu → **Phone → Turn on phone access** (Flock restarts).
+3. In Flock, open Settings → Remote control, then scan the QR code.
+4. In the phone browser use *Add to Home screen* (Android Chrome: menu →
+   *Install app*; iPhone Safari: Share → *Add to Home Screen*).
+
+Away from home, use a tunnel such as `cloudflared tunnel --url http://127.0.0.1:<port>`
+and open the tunnel address on the phone. Turn phone access off again when you are
+done. The app is also installable from any browser address it is served on.
+
+## Cloud hosting (optional)
+
+You do not need cloud for Flock. Use a server only if you want the app awake when
+your computer is off. A server build is included, and the app makes a good fit for
+a small VPS or a bot host that runs one container, a port and a volume.
+
+Step-by-step for bot-hosting.net and a VPS: [HOST.md](HOST.md).
 
 ```bash
 docker compose up -d --build
@@ -165,16 +238,19 @@ The health route for a host or a load balancer is `GET /api/health`.
 The SQLite mirror is the "database" half of the mix: set `FLOCK_STORE=sqlite` and
 every document write also lands in `~/.flock/flock.db` (table `documents`). Files
 stay the source of truth, so you can still open the vault in git or an editor.
+A hosted database needs a sync step that is not built yet.
 
 ## Environment
 
 | Variable | Meaning |
 |---|---|
 | `PORT` | HTTP port, default 3000 |
+| `SERVER_PORT` | Port a managed host assigns; used when `PORT` is not set |
 | `HOST` | Bind address, default 0.0.0.0 |
 | `FLOCK_VAULT` | Where the vault folder lives |
 | `FLOCK_HOME` | Where account, provider keys and the database live, default `~/.flock` |
 | `FLOCK_RUNNER` | `demo` forces the demo agent, `claude` forces the CLI |
+| `FLOCK_CLAUDE_BIN` | Path to the `claude` command, if it is not on the PATH |
 | `FLOCK_STORE` | `sqlite` mirrors every write into a SQLite database |
 | `FLOCK_PASSWORD` | Cloud gate: a password before anything opens |
 | `FLOCK_REMOTE=1` | Every API and WebSocket call needs the remote token |

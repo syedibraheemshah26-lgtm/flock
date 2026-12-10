@@ -6,14 +6,15 @@ import { useUi, type PanelKind, type View } from './ui';
 export function Panels({ panel, onClose, project }: { panel: PanelKind | null; onClose: () => void; project?: Project }) {
   if (!panel) return null;
   const title =
-    panel === 'accounts' ? 'Claude accounts' :
+    panel === 'engines' ? 'Agents' :
+    panel === 'accounts' ? 'Accounts' :
     panel === 'settings' ? 'Settings' :
     panel === 'remote' ? 'Remote control' :
     panel === 'trash' ? 'Deleted items' :
     panel === 'project' ? 'New project' :
     panel === 'canvas' ? 'Canvas' :
     panel === 'skills' ? 'Skills' :
-    panel === 'providers' ? 'Models' : 'How Flock works';
+    panel === 'providers' ? 'Custom models' : 'How Flock works';
 
   return (
     <div className="modal-back" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
@@ -23,6 +24,7 @@ export function Panels({ panel, onClose, project }: { panel: PanelKind | null; o
           <button className="icon-btn" onClick={onClose}>×</button>
         </div>
         <div className="modal-body">
+          {panel === 'engines' ? <EnginesPanel /> : null}
           {panel === 'accounts' ? <AccountsPanel /> : null}
           {panel === 'settings' ? <SettingsPanel project={project} /> : null}
           {panel === 'remote' ? <RemotePanel /> : null}
@@ -38,11 +40,90 @@ export function Panels({ panel, onClose, project }: { panel: PanelKind | null; o
   );
 }
 
+// One place for every agent: which CLIs are installed, the accounts that run
+// them, and the custom models. Three small tabs instead of three panels.
+function EnginesPanel() {
+  const [tab, setTab] = useState<'engines' | 'accounts' | 'models'>('engines');
+  const ui = useUi();
+  const { state } = ui;
+  return (
+    <>
+      <div className="seg-row">
+        <button className={`seg${tab === 'engines' ? ' on' : ''}`} onClick={() => setTab('engines')}>Engines</button>
+        <button className={`seg${tab === 'accounts' ? ' on' : ''}`} onClick={() => setTab('accounts')}>Accounts <span className="badge">{state.accounts.length}</span></button>
+        <button className={`seg${tab === 'models' ? ' on' : ''}`} onClick={() => setTab('models')}>Custom models <span className="badge">{state.providers.length}</span></button>
+      </div>
+      {tab === 'engines' ? <EnginesTab /> : tab === 'accounts' ? <AccountsPanel /> : <ProvidersPanel />}
+    </>
+  );
+}
+
+function EnginesTab() {
+  const ui = useUi();
+  const { state } = ui;
+  const [message, setMessage] = useState('');
+
+  const addAccount = async (engine: string) => {
+    const account = await api.post<Account>('/api/accounts', { engine });
+    ui.refresh();
+    setMessage(`Added ${account.label}. Press Sign in on that account.`);
+  };
+
+  return (
+    <>
+      <div className="hint">
+        Flock can drive more than one agent. Each engine keeps its own accounts, so free daily
+        limits stack: when one account is done, the next ready account of that engine carries on.
+      </div>
+      {state.engines.map((e) => {
+        const mine = state.accounts.filter((a) => (a.engine || 'claude') === e.id);
+        const ready = mine.filter((a) => a.state === 'ready').length;
+        return (
+          <div className="panel-card" key={e.id}>
+            <div className="row">
+              <b>{e.label}</b>
+              <span className={`badge ${e.found ? 'ok' : 'warn'}`}>{e.found ? e.version || 'found' : 'not installed'}</span>
+              <span className="badge">{ready}/{mine.length} ready</span>
+              <div className="grow" />
+              <button className="btn tiny" onClick={() => void addAccount(e.id)}>Add account</button>
+            </div>
+            <div className="hint">{e.free}</div>
+            {e.found ? null : (
+              <div className="hint">
+                Install it once: <code>{e.install}</code>
+              </div>
+            )}
+            <div className="hint">Sign in by hand: <code>{e.login}</code></div>
+            {mine.map((a) => (
+              <div className="row" key={a.id} style={{ paddingTop: 6 }}>
+                <span className={`dot state-${a.state}`} />
+                <span>{a.label}</span>
+                <span className={`badge ${a.state === 'ready' ? 'ok' : a.state === 'cooling' ? 'warn' : 'err'}`}>{a.state}</span>
+                <div className="grow" />
+                <button className="btn tiny" onClick={async () => {
+                  const res = await api.post<{ ok: boolean; url?: string; text: string }>(`/api/accounts/${a.id}/login`);
+                  setMessage(res.url ? `Open this link: ${res.url}` : res.text);
+                }}>Sign in</button>
+                <button className="btn tiny" onClick={async () => {
+                  const res = await api.post<{ ok: boolean; text: string }>(`/api/accounts/${a.id}/test`);
+                  setMessage(`${a.label}: ${res.text}`);
+                  ui.refresh();
+                }}>Test</button>
+              </div>
+            ))}
+          </div>
+        );
+      })}
+      {message ? <div className="hint" style={{ whiteSpace: 'pre-wrap' }}>{message}</div> : null}
+    </>
+  );
+}
+
 function AccountsPanel() {
   const ui = useUi();
   const { state } = ui;
   const [label, setLabel] = useState('');
-  const [plan, setPlan] = useState('Max');
+  const [engine, setEngine] = useState<string>('claude');
   const [token, setToken] = useState('');
   const [message, setMessage] = useState('');
   const [tokenFor, setTokenFor] = useState<string | null>(null);
@@ -50,7 +131,7 @@ function AccountsPanel() {
   const [qrFor, setQrFor] = useState<string | null>(null);
 
   const add = async () => {
-    const account = await api.post<Account>('/api/accounts', { label, plan, token: token || undefined });
+    const account = await api.post<Account>('/api/accounts', { label, plan: 'Free', token: token || undefined, engine });
     setLabel('');
     setToken('');
     ui.refresh();
@@ -62,17 +143,14 @@ function AccountsPanel() {
       <div className="panel-card">
         <div className="grid2">
           <div className="field">
-            <label>Label</label>
-            <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Work Max, Personal Pro…" />
+            <label>Engine</label>
+            <select value={engine} onChange={(e) => setEngine(e.target.value)}>
+              {state.engines.map((e) => <option key={e.id} value={e.id}>{e.label}</option>)}
+            </select>
           </div>
           <div className="field">
-            <label>Plan (for your own notes)</label>
-            <select value={plan} onChange={(e) => setPlan(e.target.value)}>
-              <option>Max</option>
-              <option>Pro</option>
-              <option>Team</option>
-              <option>API</option>
-            </select>
+            <label>Label</label>
+            <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Work Max, free account 2…" />
           </div>
         </div>
         <div className="field">
@@ -80,8 +158,8 @@ function AccountsPanel() {
           <input value={token} onChange={(e) => setToken(e.target.value)} placeholder="sk-ant-oat…  (stored in the account's own config dir)" type="password" />
         </div>
         <div className="row">
-          <button className="btn primary" onClick={() => void add()} disabled={!label.trim() && !token.trim()}>Add account</button>
-          <span className="hint">Each account gets its own <code>CLAUDE_CONFIG_DIR</code>, so the sign-ins stay apart.</span>
+          <button className="btn primary" onClick={() => void add()}>Add account</button>
+          <span className="hint">Each account keeps its own config folder, so the sign-ins stay apart.</span>
         </div>
       </div>
 
@@ -99,7 +177,7 @@ function AccountsPanel() {
           <div className="acct">
             <span className={`dot state-${account.state}`} />
             <div className="meta">
-              <b>{account.label}</b> <span className="badge">{account.plan}</span>{' '}
+              <b>{account.label}</b> <span className="badge">{account.engine || 'claude'}</span>{' '}
               <span className={`badge ${account.state === 'ready' ? 'ok' : account.state === 'cooling' ? 'warn' : 'err'}`}>{account.state}</span>
               <div>
                 priority {index + 1} · {account.turns} turns · {tokens(account.outputTokens)} out · last used {account.lastUsedAt ? timeAgo(account.lastUsedAt) : 'never'}

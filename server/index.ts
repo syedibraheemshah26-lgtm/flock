@@ -11,8 +11,11 @@ import { hasGit, mergeBranch, worktreeAdd } from './git';
 import { Runner } from './runner';
 import { FLOCK_HOME, newId, now, providerHasKey, setProviderKey, Vault } from './vault';
 import { initStore, storeStats } from './store';
+import { detectEngines } from './engines';
+import { skillForStyle, studioPrompt } from './studio';
 
-const PORT = Number(process.env.PORT || 3000);
+// SERVER_PORT is what managed hosts (bot-hosting, Pterodactyl panels) assign.
+const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const REMOTE_ONLY = process.env.FLOCK_REMOTE === '1';
 
@@ -77,7 +80,7 @@ app.use((req, res, next) => {
 });
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, version: '0.1.0', runner: vault.state().runner, db: storeStats(), vault: vault.root });
+  res.json({ ok: true, version: '0.2.0', runner: vault.state().runner, db: storeStats(), vault: vault.root });
 });
 
 // --- remote token -------------------------------------------------------------
@@ -113,6 +116,11 @@ server.on('upgrade', (req, socket, head) => {
     socket.destroy();
     return;
   }
+  // The password gate must cover this socket too, or state would be public.
+  if (PASSWORD && !String(req.headers.cookie || '').includes(`${SESSION}=open`)) {
+    socket.destroy();
+    return;
+  }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
 });
 
@@ -121,6 +129,15 @@ wss.on('connection', (ws) => {
   ws.send(JSON.stringify({ type: 'state' } satisfies ServerEvent));
   ws.on('close', () => clients.delete(ws));
 });
+
+// Proxies in front of a cloud host drop silent sockets. Ping keeps them open.
+setInterval(() => {
+  for (const ws of clients) {
+    if (ws.readyState === 1) {
+      try { ws.ping(); } catch { /* ignore */ }
+    }
+  }
+}, 30_000);
 
 // --- state --------------------------------------------------------------------
 app.get('/api/state', (_req, res) => {
@@ -256,12 +273,14 @@ app.delete('/api/canvases/:id', (req, res) => {
 // --- chats --------------------------------------------------------------------
 app.post('/api/chats', (req, res) => {
   const projectId = String(req.body?.projectId || '');
+  const engineId = req.body?.engine ? String(req.body.engine) : 'claude';
   let chat = vault.createChat(projectId, String(req.body?.title || 'New agent'), {
     permission: req.body?.permission || 'acceptEdits',
-    model: req.body?.model || 'sonnet',
+    model: req.body?.model || (engineId === 'codex' ? 'gpt-5-codex' : engineId === 'opencode' ? '' : 'sonnet'),
     pinAccount: Boolean(req.body?.pinAccount),
     accountId: req.body?.accountId || null,
     isConductor: Boolean(req.body?.isConductor),
+    engine: engineId as Chat['engine'],
   });
   if (req.body?.ownCopy) chat = applyOwnCopy(chat);
   res.json(chat);
@@ -272,8 +291,15 @@ app.patch('/api/chats/:id', (req, res) => {
   const chat = vault.chat(req.params.id);
   if (!chat) return res.status(404).json({ error: 'not found' });
   const body = req.body || {};
-  for (const key of ['title', 'permission', 'model', 'accountId', 'pinAccount', 'autoSwitch', 'bell', 'flowTo', 'maxSteps', 'skills', 'isConductor', 'providerId', 'agent'] as const) {
+  for (const key of ['title', 'permission', 'model', 'accountId', 'pinAccount', 'autoSwitch', 'bell', 'flowTo', 'maxSteps', 'skills', 'isConductor', 'providerId', 'agent', 'engine'] as const) {
     if (body[key] !== undefined) (chat as unknown as Record<string, unknown>)[key] = body[key];
+  }
+  if (body.engine !== undefined) {
+    chat.agent = chat.engine === 'openai' ? 'openai' : 'claude';
+    if (chat.engine !== 'openai') chat.providerId = null;
+    if (chat.engine === 'openai') chat.providerId = chat.providerId || vault.providers[0]?.id || null;
+    const want = chat.engine === 'codex' ? 'gpt-5-codex' : chat.engine === 'opencode' ? '' : chat.engine === 'claude' ? 'sonnet' : chat.model;
+    if (chat.engine === 'codex' || chat.engine === 'opencode' || chat.engine === 'claude') chat.model = want;
   }
   if (body.ownCopy === true && !chat.ownCopy) {
     const updated = applyOwnCopy(chat);
@@ -346,9 +372,16 @@ function emitChat(chat: Chat): void {
 app.get('/api/accounts', (_req, res) => res.json(vault.accounts.map((a) => ({ ...a, hasToken: Boolean(a.hasToken) }))));
 
 app.post('/api/accounts', (req, res) => {
-  const account = accounts.create({ label: req.body?.label, plan: req.body?.plan, token: req.body?.token });
+  const account = accounts.create({
+    label: req.body?.label,
+    plan: req.body?.plan,
+    token: req.body?.token,
+    engine: req.body?.engine,
+  });
   res.json(account);
 });
+
+app.get('/api/engines', (_req, res) => res.json(detectEngines(true)));
 
 app.patch('/api/accounts/:id', (req, res) => {
   const account = accounts.update(req.params.id, req.body || {});
@@ -389,11 +422,94 @@ app.post('/api/accounts/:id/resume', (req, res) => {
 app.get('/api/accounts/:id/env', (req, res) => {
   const account = accounts.get(req.params.id);
   if (!account) return res.status(404).json({ error: 'not found' });
+  const engineDef = detectEngines().find((e) => e.id === (account.engine || 'claude'));
   res.json({
-    CLAUDE_CONFIG_DIR: account.configDir,
-    hint: `CLAUDE_CONFIG_DIR=${account.configDir} claude`,
+    configDir: account.configDir,
+    engine: account.engine || 'claude',
+    hint: engineDef?.login || '',
     hasCredential: accounts.hasCredential(account),
   });
+});
+
+// --- animation studio ---------------------------------------------------------
+app.post('/api/studio/shots', (req, res) => {
+  const shot = vault.createShot(String(req.body?.title || 'New shot'), String(req.body?.styleId || ''));
+  res.json(shot);
+  emit({ type: 'state' });
+});
+
+app.patch('/api/studio/shots/:id', (req, res) => {
+  const shot = vault.shot(req.params.id);
+  if (!shot) return res.status(404).json({ error: 'not found' });
+  if (typeof req.body?.title === 'string') shot.title = req.body.title;
+  if (typeof req.body?.styleId === 'string') shot.styleId = req.body.styleId;
+  if (typeof req.body?.html === 'string') shot.html = req.body.html;
+  vault.saveShot(shot);
+  res.json(shot);
+  emit({ type: 'state' });
+});
+
+app.delete('/api/studio/shots/:id', (req, res) => {
+  vault.deleteShot(req.params.id);
+  res.json({ ok: true });
+  emit({ type: 'state' });
+});
+
+app.post('/api/studio/styles', (req, res) => {
+  const style = vault.addStyle({
+    name: String(req.body?.name || 'My style'),
+    note: String(req.body?.note || ''),
+    palette: Array.isArray(req.body?.palette) ? (req.body.palette as string[]) : [],
+  });
+  res.json(style);
+  emit({ type: 'state' });
+});
+
+app.delete('/api/studio/styles/:id', (req, res) => {
+  vault.removeStyle(req.params.id);
+  res.json({ ok: true });
+  emit({ type: 'state' });
+});
+
+// The studio asks an agent for one shot; the reply becomes the shot's HTML.
+app.post('/api/studio/shots/:id/generate', async (req, res) => {
+  const shot = vault.shot(req.params.id);
+  if (!shot) return res.status(404).json({ error: 'not found' });
+  const request = String(req.body?.request || '').trim();
+  if (!request) return res.status(400).json({ error: 'Say what the shot should show.' });
+  const project = vault.projects[0];
+  if (!project) return res.status(400).json({ error: 'Make a project first.' });
+
+  const style = vault.style(String(req.body?.styleId || shot.styleId));
+  if (req.body?.styleId) {
+    shot.styleId = style.id;
+    vault.saveShot(shot);
+  }
+  // Direction rules, plus the skill that belongs to this look.
+  const styleSkill = skillForStyle(style.id);
+  const skills = ['animation-direction', 'motion-rules', ...(styleSkill ? [styleSkill] : [])];
+
+  let chat = shot.chatId ? vault.chat(shot.chatId) : undefined;
+  if (!chat) {
+    chat = vault.createChat(project.id, `Studio · ${shot.title}`, {
+      engine: (req.body?.engine || 'claude') as Chat['engine'],
+      model: String(req.body?.model || 'sonnet'),
+      permission: 'acceptEdits',
+      skills,
+    });
+    chat.studioShotId = shot.id;
+    vault.saveChat(chat);
+    shot.chatId = chat.id;
+    vault.saveShot(shot);
+  }
+  chat.skills = skills;
+  if (req.body?.engine) chat.engine = String(req.body.engine) as Chat['engine'];
+  if (req.body?.model) chat.model = String(req.body.model);
+  chat.studioShotId = shot.id;
+  vault.saveChat(chat);
+  const prompt = studioPrompt(style, request, shot.html || undefined);
+  res.json({ ok: true, chatId: chat.id, queued: chat.status === 'running' });
+  await runner.send(chat.id, prompt);
 });
 
 // --- providers (custom OpenAI-compatible models) ------------------------------
@@ -596,7 +712,8 @@ setInterval(() => vault.sweepTrash(), 60 * 60 * 1000);
 // --- client -------------------------------------------------------------------
 async function start(): Promise<void> {
   if (process.env.NODE_ENV === 'production') {
-    const dist = path.join(process.cwd(), 'dist');
+    // FLOCK_DIST lets the desktop app serve its bundled copy of the UI.
+    const dist = process.env.FLOCK_DIST ? path.resolve(process.env.FLOCK_DIST) : path.join(process.cwd(), 'dist');
     if (fs.existsSync(dist)) {
       app.use(express.static(dist));
       app.get('*', (_req, res) => res.sendFile(path.join(dist, 'index.html')));

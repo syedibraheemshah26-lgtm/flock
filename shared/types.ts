@@ -6,6 +6,43 @@ export type ChatStatus = 'idle' | 'running';
 export type AccountState = 'ready' | 'cooling' | 'exhausted' | 'needs_login' | 'paused';
 export type ProviderKind = 'openai';
 
+/** A headless coding agent Flock can drive. */
+export type CliEngineId = 'claude' | 'codex' | 'opencode';
+/** Every way a chat can run. */
+export type EngineId = CliEngineId | 'openai' | 'demo';
+
+export interface EngineInfo {
+  id: CliEngineId;
+  label: string;
+  command: string;
+  found: boolean;
+  version: string;
+  /** What you get for free, in one line. */
+  free: string;
+  install: string;
+  /** The exact command to sign in, with this account's config folder. */
+  login: string;
+}
+
+/** A look for the animation studio: built in or your own. */
+export interface StudioStyle {
+  id: string;
+  name: string;
+  note: string;
+  palette: string[];
+  custom: boolean;
+}
+
+/** One animated scene in the studio: a self-contained HTML document. */
+export interface StudioShot {
+  id: string;
+  title: string;
+  styleId: string;
+  html: string;
+  chatId: string | null;
+  updatedAt: number;
+}
+
 /** A model endpoint that talks the OpenAI chat completions API. */
 export interface Provider {
   id: string;
@@ -63,8 +100,12 @@ export interface Chat {
   projectId: string;
   title: string;
   agent: 'claude' | 'openai';
-  /** null runs Claude Code; otherwise one of the custom OpenAI-compatible providers. */
+  /** Which agent runs this chat. */
+  engine: EngineId;
+  /** null runs a CLI engine; otherwise one of the custom OpenAI-compatible providers. */
   providerId: string | null;
+  /** Set when the studio made this chat, so its reply becomes a shot. */
+  studioShotId?: string | null;
   permission: PermissionMode;
   model: string;
   accountId: string | null;
@@ -122,6 +163,7 @@ export interface Account {
   id: string;
   label: string;
   plan: string;
+  engine: CliEngineId;
   priority: number;
   enabled: boolean;
   state: AccountState;
@@ -190,7 +232,10 @@ export interface AppState {
   skills: string[];
   settings: Settings;
   stats: StatsDay[];
-  runner: 'claude' | 'demo';
+  engines: EngineInfo[];
+  styles: StudioStyle[];
+  shots: StudioShot[];
+  runner: 'claude' | 'demo' | 'codex' | 'opencode';
   version: string;
 }
 

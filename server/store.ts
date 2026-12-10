@@ -6,7 +6,10 @@ import path from 'node:path';
 // SQLite database (node:sqlite, no dependencies), so the same work can be read
 // from a database when the app runs on a server. Files stay the source of truth.
 
-const require = createRequire(import.meta.url);
+// Works when this file runs as ESM and inside the desktop CJS bundle.
+const require = createRequire(
+  typeof __filename === 'string' ? __filename : import.meta.url,
+);
 
 interface Statement {
   run: (...args: unknown[]) => unknown;

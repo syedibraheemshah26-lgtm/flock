@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { AppState, Chat } from '../shared/types';
 
-export type ViewKind = 'canvas' | 'chat' | 'note' | 'card' | 'web' | 'terminal' | 'focus' | 'solo';
+export type ViewKind = 'home' | 'canvas' | 'chat' | 'note' | 'card' | 'web' | 'terminal' | 'focus' | 'solo' | 'studio';
 
 export interface View {
   kind: ViewKind;
@@ -20,7 +20,7 @@ export interface UiApi {
   openPanel: (panel: PanelKind) => void;
 }
 
-export type PanelKind = 'accounts' | 'settings' | 'remote' | 'trash' | 'project' | 'canvas' | 'skills' | 'help' | 'providers';
+export type PanelKind = 'accounts' | 'settings' | 'remote' | 'trash' | 'project' | 'canvas' | 'skills' | 'help' | 'providers' | 'engines';
 
 export const UiCtx = createContext<UiApi | null>(null);
 

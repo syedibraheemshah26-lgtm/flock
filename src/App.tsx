@@ -6,6 +6,8 @@ import { ChatPanel } from './Chat';
 import { HtmlCardBody, NoteBody, TerminalBody, WebBody } from './Cards';
 import { Palette, Panels } from './Panels';
 import { SoloView } from './Solo';
+import { StudioView } from './Studio';
+import { HomeView } from './Home';
 import { useUi, viewKey, UiCtx, type PanelKind, type View } from './ui';
 
 interface Tab {
@@ -22,6 +24,7 @@ export function App() {
   const [splitKey, setSplitKey] = useState('');
   const [panel, setPanel] = useState<PanelKind | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [more, setMore] = useState(false);
   const [toasts, setToasts] = useState<{ id: string; text: string; level: 'info' | 'warn' | 'error' }[]>([]);
   const [sideOpen, setSideOpen] = useState(false);
   const [wsUp, setWsUp] = useState(true);
@@ -100,12 +103,9 @@ export function App() {
     const project = state.projects[0];
     if (!project) return;
     setProjectId(project.id);
-    const canvas = state.canvases.find((c) => c.id === project.defaultCanvasId) || state.canvases.find((c) => c.projectId === project.id);
-    if (canvas) {
-      const key = `canvas:${canvas.id}`;
-      setTabs([{ key, view: { kind: 'canvas', id: canvas.id }, title: canvas.name, projectId: project.id }]);
-      setActiveKey(key);
-    }
+    // Start on Home: three plain choices, then the board when asked for.
+    setTabs([{ key: 'home:home', view: { kind: 'home', id: 'home' }, title: 'Home', projectId: project.id }]);
+    setActiveKey('home:home');
   }, [state]);
 
   // Theme + look.
@@ -142,6 +142,8 @@ export function App() {
       case 'terminal': return 'Terminal';
       case 'focus': return view.meta ? `Focus · ${view.meta.split(',').length} agents` : 'Focus';
       case 'solo': return 'Solo';
+      case 'studio': return 'Animate';
+      case 'home': return 'Home';
       default: return 'View';
     }
   }, []);
@@ -235,23 +237,24 @@ export function App() {
               </div>
             ))}
             <div className="grow" />
-            <button className="btn tiny ghost" title="One agent at a time, full window" onClick={() => openView({ kind: 'solo', id: 'solo' })}>Solo</button>
             <button className="btn tiny ghost" title="Find and go to anything (Ctrl+K)" onClick={() => setPaletteOpen(true)}>Find <span className="kbd">⌘K</span></button>
             <button
               className="btn tiny ghost"
-              title="Show the active tab in a second pane"
-              onClick={() => setSplitKey(active?.key || '')}
-              disabled={!active}
+              title="Split the view, or hide the sidebar and tabs"
+              onClick={() => setMore(!more)}
             >
-              Split
+              ⋯
             </button>
-            <button
-              className="btn tiny ghost"
-              title="Canvas only: hide the sidebar and tabs"
-              onClick={() => { void api.patch('/api/settings', { canvasOnly: !state.settings.canvasOnly }).then(refresh); }}
-            >
-              {state.settings.canvasOnly ? 'Show UI' : 'Quiet'}
-            </button>
+            {more ? (
+              <div className="menu tab-more">
+                <button className="menu-item" disabled={!active} onClick={() => { setSplitKey(active?.key || ''); setMore(false); }}>
+                  Side by side<span className="sub">second pane</span>
+                </button>
+                <button className="menu-item" onClick={() => { void api.patch('/api/settings', { canvasOnly: !state.settings.canvasOnly }).then(refresh); setMore(false); }}>
+                  {state.settings.canvasOnly ? 'Show the sidebar' : 'Quiet mode'}<span className="sub">more canvas</span>
+                </button>
+              </div>
+            ) : null}
           </div>
 
           <div
@@ -302,6 +305,8 @@ function ViewHost({ view }: { view: View }) {
     return <CanvasView canvas={canvas} project={project} />;
   }
   if (view.kind === 'solo') return <SoloView />;
+  if (view.kind === 'studio') return <StudioView />;
+  if (view.kind === 'home') return <HomeView />;
   if (view.kind === 'focus') {
     const ids = (view.meta || '').split(',').filter(Boolean);
     const canvas = state.canvases.find((c) => c.id === view.id);
@@ -391,88 +396,115 @@ function Sidebar(props: {
         <div>Flock</div>
         <small>v{state.version}</small>
         <div style={{ flex: 1 }} />
-        <span className={`badge ${state.runner === 'claude' ? 'ok' : 'warn'}`} title={state.runner === 'claude' ? 'Claude Code found' : 'No claude command found: the demo agent runs'}>
-          {state.runner}
+        <span
+          className={`badge ${state.runner === 'demo' ? 'warn' : 'ok'}`}
+          title={state.runner === 'demo' ? 'No agent CLI found: the demo agent runs' : `Running on ${state.runner}`}
+        >
+          {state.runner === 'demo' ? 'demo' : state.runner}
         </span>
       </div>
 
       <div className="side-scroll">
-        <button
-          className="side-solo"
-          onClick={() => { ui.openView({ kind: 'solo', id: 'solo' }); props.onClose(); }}
-          title="One agent at a time, with a rail of agents"
-        >
-          <span className="side-solo-mark">◐</span>
-          <span>
-            <b>Solo</b>
-            <small>one agent at a time</small>
-          </span>
+        <div className="side-quick">
+          <button
+            className="side-quick-btn"
+            onClick={() => { ui.openView({ kind: 'home', id: 'home' }); props.onClose(); }}
+            title="The start screen"
+          >
+            <span className="mark">⌂</span>
+            <b>Home</b>
+            <small>start here</small>
+          </button>
+          <button
+            className="side-quick-btn"
+            onClick={() => { ui.openView({ kind: 'studio', id: 'studio' }); props.onClose(); }}
+            title="Animation studio: shots as code"
+          >
+            <span className="mark">◇</span>
+            <b>Animate</b>
+            <small>make a video</small>
+          </button>
+        </div>
+
+        <button className="side-new" onClick={() => void newAgent()} disabled={!project}>
+          <span className="plus">+</span> New agent
         </button>
 
         <h4>Projects <button title="New project" onClick={() => ui.openPanel('project')}>+</button></h4>
         {state.projects.map((p) => (
           <button key={p.id} className={`side-item${p.id === project?.id ? ' active' : ''}`} onClick={() => { props.onPickProject(p); props.onClose(); }}>
-            <span className="dot" />
             <span className="name">{p.name}</span>
           </button>
         ))}
 
         {project ? (
           <>
-            <h4>Canvases <button title="New canvas" onClick={() => ui.openPanel('canvas')}>+</button></h4>
-            {canvases.map((canvas: Canvas) => (
-              <button
-                key={canvas.id}
-                className={`side-item${props.activeKey === `canvas:${canvas.id}` ? ' active' : ''}`}
-                onClick={() => { ui.openView({ kind: 'canvas', id: canvas.id }); props.onClose(); }}
-              >
-                <span className="name">{canvas.name}</span>
-                <span className="when">{canvas.cards.length}</span>
-              </button>
-            ))}
-
-            <h4>Working now <button title="New agent" onClick={() => void newAgent()}>+</button></h4>
-            {running.length === 0 ? <div className="hint" style={{ padding: '2px 8px' }}>Nothing running.</div> : null}
-            {running.map((c) => (
-              <button key={c.id} className="side-item" onClick={() => { ui.openView({ kind: 'chat', id: c.id }); props.onClose(); }}>
-                <span className="dot run" />
-                <span className="name">{c.title}</span>
-              </button>
-            ))}
-
-            <h4>Just finished</h4>
-            {recents.map((c) => (
-              <button key={c.id} className="side-item" onClick={() => { ui.openView({ kind: 'chat', id: c.id }); props.onClose(); }}>
-                <span className={`dot ${c.lastError ? 'err' : 'ok'}`} />
-                <span className="name">{c.title}</span>
-                <span className="when">{timeAgo(c.updatedAt)}</span>
-              </button>
-            ))}
-
-            <h4>Notes <button title="New note" onClick={async () => { await api.post('/api/notes', { title: 'Note', body: '' }); ui.refresh(); }}>+</button></h4>
-            {state.notes.map((n) => (
-              <button key={n.id} className="side-item" onClick={() => { ui.openView({ kind: 'note', id: n.id }); props.onClose(); }}>
-                <span className="name">{n.title}</span>
-              </button>
-            ))}
-
-            <h4>Cards <button title="New card" onClick={async () => { await api.post('/api/cards', { title: 'Card', html: '<h2>New card</h2><p>Edit me in vault/cards.</p>' }); ui.refresh(); }}>+</button></h4>
-            {state.cards.map((c) => (
-              <button key={c.id} className="side-item" onClick={() => { ui.openView({ kind: 'card', id: c.id }); props.onClose(); }}>
-                <span className="name">{c.title}</span>
-              </button>
-            ))}
-
-            <h4>Assistant</h4>
-            <button className="side-item" onClick={() => void newAgent(true)}>
-              <span className="name">Start the Flock assistant</span>
+            <h4>In this project</h4>
+            <button className="side-item" onClick={() => { const c = canvases.find((x) => x.id === project.defaultCanvasId) || canvases[0]; if (c) { ui.openView({ kind: 'canvas', id: c.id }); props.onClose(); } }}>
+              <span className="name">Board</span>
+              <span className="when">{canvases[0]?.cards.length ?? 0} items</span>
             </button>
+
+            {chats.length === 0 ? (
+              <div className="hint" style={{ padding: '4px 8px' }}>No agent yet. Press <b>New agent</b>.</div>
+            ) : null}
+            {[...running, ...recents].map((c) => (
+              <button key={c.id} className={`side-item${props.activeKey === `chat:${c.id}` ? ' active' : ''}`} onClick={() => { ui.openView({ kind: 'chat', id: c.id }); props.onClose(); }}>
+                <span className={`dot ${c.status === 'running' ? 'run' : c.lastError ? 'err' : 'ok'}`} />
+                <span className="name">{c.title}</span>
+                <span className="when">{c.status === 'running' ? 'now' : timeAgo(c.updatedAt)}</span>
+              </button>
+            ))}
+
+            <details className="side-more">
+              <summary>More</summary>
+              <button className="side-item" onClick={() => { ui.openView({ kind: 'solo', id: 'solo' }); props.onClose(); }}>
+                <span className="name">One agent, full screen</span>
+              </button>
+              <button className="side-item" onClick={() => void newAgent(true)}>
+                <span className="name">Flock assistant</span>
+              </button>
+
+              <h4>Boards <button title="New board" onClick={() => ui.openPanel('canvas')}>+</button></h4>
+              {canvases.map((canvas: Canvas) => (
+                <button
+                  key={canvas.id}
+                  className={`side-item${props.activeKey === `canvas:${canvas.id}` ? ' active' : ''}`}
+                  onClick={() => { ui.openView({ kind: 'canvas', id: canvas.id }); props.onClose(); }}
+                >
+                  <span className="name">{canvas.name}</span>
+                  <span className="when">{canvas.cards.length}</span>
+                </button>
+              ))}
+
+              <h4>Notes <button title="New note" onClick={async () => { await api.post('/api/notes', { title: 'Note', body: '' }); ui.refresh(); }}>+</button></h4>
+              {state.notes.map((n) => (
+                <button key={n.id} className="side-item" onClick={() => { ui.openView({ kind: 'note', id: n.id }); props.onClose(); }}>
+                  <span className="name">{n.title}</span>
+                </button>
+              ))}
+
+              <h4>Cards <button title="New card" onClick={async () => { await api.post('/api/cards', { title: 'Card', html: '<h2>New card</h2><p>Edit me in vault/cards.</p>' }); ui.refresh(); }}>+</button></h4>
+              {state.cards.map((c) => (
+                <button key={c.id} className="side-item" onClick={() => { ui.openView({ kind: 'card', id: c.id }); props.onClose(); }}>
+                  <span className="name">{c.title}</span>
+                </button>
+              ))}
+
+              <h4>App</h4>
+              <button className="side-item" onClick={() => ui.openPanel('remote')}><span className="name">Use on your phone</span></button>
+              <button className="side-item" onClick={() => ui.openPanel('skills')}><span className="name">Skills</span></button>
+              <button className="side-item" onClick={() => ui.openPanel('trash')}><span className="name">Deleted items</span></button>
+              <button className="side-item" onClick={() => ui.openPanel('help')}><span className="name">How Flock works</span></button>
+            </details>
           </>
         ) : null}
       </div>
 
       <div className="side-foot">
-        <button className="btn tiny" onClick={() => ui.openPanel('accounts')}>Accounts <span className={`badge ${state.accounts.some((a) => a.state === 'ready') ? 'ok' : 'warn'}`}>{state.accounts.filter((a) => a.state === 'ready').length}/{state.accounts.length}</span></button>
+        <button className="btn tiny" onClick={() => ui.openPanel('engines')} title="Engines, accounts and models">
+          Agents <span className={`badge ${state.accounts.some((a) => a.state === 'ready') ? 'ok' : 'warn'}`}>{state.accounts.filter((a) => a.state === 'ready').length}/{state.accounts.length}</span>
+        </button>
         <button className="btn tiny ghost" title="Settings" onClick={() => ui.openPanel('settings')}>⚙</button>
       </div>
     </aside>

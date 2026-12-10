@@ -5,3 +5,6 @@ workspaces/
 shots/
 *.log
 .DS_Store
+
+dist-server/
+release/

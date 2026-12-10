@@ -1,20 +1,59 @@
 {
   "name": "flock",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
+  "main": "desktop/main.cjs",
+  "desktopName": "Flock",
   "description": "Local-first workspace for many Claude Code agents on a canvas, with a stack of Claude accounts that switch when one runs out.",
   "scripts": {
     "dev": "NODE_ENV=development tsx watch server/index.ts",
     "start": "NODE_ENV=production tsx server/index.ts",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "host": "npm run build && npm start",
+    "build:desktop": "npm run build && node scripts/build-desktop-server.mjs",
+    "desktop": "npm run build:desktop && electron .",
+    "desktop:dist": "npm run build:desktop && electron-builder"
+  },
+  "build": {
+    "appId": "app.flock.desktop",
+    "productName": "Flock",
+    "asar": false,
+    "icon": "public/icon-512.png",
+    "files": [
+      "desktop/**/*",
+      "dist/**/*",
+      "dist-server/**/*",
+      "package.json",
+      "!node_modules/**/*"
+    ],
+    "directories": {
+      "output": "release"
+    },
+        "linux": {
+      "target": ["AppImage"],
+      "category": "Development",
+      "syncDesktopName": true
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.developer-tools"
+    }
   },
   "dependencies": {
     "express": "^4.21.2",
     "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "tsx": "^4.19.2",
     "ws": "^8.18.0"
   },
   "devDependencies": {
@@ -25,8 +64,15 @@
     "@types/react-dom": "^18.3.5",
     "@types/ws": "^8.5.13",
     "@vitejs/plugin-react": "^4.3.4",
-    "tsx": "^4.19.2",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
     "typescript": "^5.7.2",
     "vite": "^6.0.7"
+  },
+  "allowScripts": {
+    "electron@45.7.0": true,
+    "esbuild@0.28.2": true,
+    "esbuild@0.25.12": true
   }
 }

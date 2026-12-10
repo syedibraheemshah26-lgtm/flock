@@ -1,13 +1,16 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { Chat, ChatMessage, ServerEvent, Step, Usage } from '../shared/types';
+import type { Account, Chat, ChatMessage, ServerEvent, Step, Usage } from '../shared/types';
 import { parseLimit, type AccountStack } from './accounts';
 import { conductorBrief, parseActions, runActions } from './conductor';
 import { digestChat, runDemoTurn, truncate } from './demo';
 import { restore, snapshot } from './git';
-import { hasClaudeCli, newId, now, providerKey, type Vault } from './vault';
+import { claudeBin, hasClaudeCli, newId, now, providerKey, type Vault } from './vault';
 import { runOpenAiTurn } from './openai';
+import { engine, engineBin, engineFound, type CliEngine } from './engines';
+import { extractHtml } from './studio';
+import type { CliEngineId } from '../shared/types';
 
 interface TurnRun {
   child?: ChildProcessWithoutNullStreams;
@@ -182,16 +185,30 @@ export class Runner {
 
     const preSha = snapshot(workdir, `before turn on ${chat.title}`);
 
-    // A chat on a custom OpenAI-compatible model does not use the Claude accounts.
-    const provider = chat.providerId ? this.vault.providers.find((p) => p.id === chat.providerId) : undefined;
+    // A chat on a custom OpenAI-compatible model does not use the account stack.
+    const engineId = chat.engine || (chat.providerId ? 'openai' : 'claude');
+    const provider = engineId === 'openai' && chat.providerId
+      ? this.vault.providers.find((p) => p.id === chat.providerId)
+      : undefined;
     if (provider) {
       await this.providerTurn(chat, provider, text, files, preSha, workdir);
       return;
     }
+    if (engineId === 'openai' && !chat.providerId) {
+      chat.engine = 'claude';
+    }
+    const cliEngine: CliEngineId = chat.engine === 'demo' ? 'claude' : (chat.engine as CliEngineId) || 'claude';
+    const forceDemo = chat.engine === 'demo';
 
-    const candidates = this.accounts.candidates(chat);
+    // The demo engine needs no account at all.
+    const demoCandidate: Account = {
+      id: 'demo', label: 'Demo agent', plan: 'demo', engine: 'claude', priority: -1,
+      enabled: true, state: 'ready', resetAt: null, lastUsedAt: null, lastError: null,
+      turns: 0, inputTokens: 0, outputTokens: 0, configDir: '', hasToken: false,
+    };
+    const candidates: Account[] = forceDemo ? [demoCandidate] : this.accounts.candidates(chat, cliEngine);
     if (candidates.length === 0) {
-      const why = this.accounts.diagnose(chat);
+      const why = this.accounts.diagnose(chat, cliEngine);
       const msg: ChatMessage = { id: newId('msg'), role: 'system', text: why, at: now(), status: 'error' };
       chat.messages.push(msg);
       chat.status = 'idle';
@@ -237,7 +254,7 @@ export class Runner {
       this.vault.saveChat(chat);
       this.emitChat(chat);
 
-      const result = await this.execTurn(chat, account, prompt, message, workdir, freshSession);
+      const result = await this.execTurn(chat, account, prompt, message, workdir, freshSession, cliEngine, forceDemo);
 
       if (result.limit) {
         this.streams.delete(`${chat.id}:${message.id}`);
@@ -248,17 +265,17 @@ export class Runner {
         this.vault.saveChat(chat);
         this.emitChat(chat);
 
-        const next = this.accounts.candidates(chat).filter((a) => a.id !== account.id);
+        const next = this.accounts.candidates(chat, cliEngine).filter((a) => a.id !== account.id);
         if (!chat.autoSwitch || next.length === 0) {
           chat.status = 'idle';
-          chat.lastError = next.length === 0 ? this.accounts.diagnose(chat) : 'Limit reached and auto-switch is off.';
+          chat.lastError = next.length === 0 ? this.accounts.diagnose(chat, cliEngine) : 'Limit reached and auto-switch is off.';
           this.vault.saveChat(chat);
           this.emitChat(chat);
           this.emit({
             type: 'notice',
             level: 'warn',
             text: next.length === 0
-              ? `${account.label} hit its limit. ${this.accounts.diagnose(chat)}`
+              ? `${account.label} hit its limit. ${this.accounts.diagnose(chat, cliEngine)}`
               : `${account.label} hit its limit. Auto-switch is off for this chat.`,
           });
           this.finish(chat, false);
@@ -416,6 +433,19 @@ export class Runner {
 
   // --- after a turn: queue, flows, conductor, bell ---------------------------
   private async afterTurn(chat: Chat): Promise<void> {
+    // A studio chat turns its reply into the shot it was asked to make.
+    if (chat.studioShotId) {
+      const shot = this.vault.shot(chat.studioShotId);
+      const last = [...chat.messages].reverse().find((m) => m.role === 'assistant' && m.status === 'done');
+      const html = last ? extractHtml(last.text) : '';
+      if (shot && html) {
+        shot.html = html;
+        shot.chatId = chat.id;
+        this.vault.saveShot(shot);
+        this.emit({ type: 'state' });
+      }
+    }
+
     if (chat.isConductor) {
       const last = [...chat.messages].reverse().find((m) => m.role === 'assistant' && m.status === 'done');
       const actions = last ? parseActions(last.text) : [];
@@ -468,8 +498,15 @@ export class Runner {
     message: ChatMessage,
     workdir: string,
     freshSession: boolean,
+    cliEngine: CliEngineId = 'claude',
+    forceDemo = false,
   ): Promise<{ ok: boolean; limit: boolean; error?: string; resetAt: number | null; usage: Usage; lines: number }> {
-    const demo = process.env.FLOCK_RUNNER === 'demo' || !hasClaudeCli();
+    const def = engine(cliEngine);
+    const demo = forceDemo || process.env.FLOCK_RUNNER === 'demo'
+      || (cliEngine === 'claude' ? !hasClaudeCli() && !engineFound('claude') : !engineFound(cliEngine));
+    if (!demo && def.parse !== 'claude') {
+      return this.execCliTurn(chat, def, account, prompt, message, workdir);
+    }
     if (demo) {
       // Test seam: FLOCK_DEMO_LIMIT=<account label> makes that account report a limit.
       if (process.env.FLOCK_DEMO_LIMIT && process.env.FLOCK_DEMO_LIMIT === account.label) {
@@ -515,7 +552,7 @@ export class Runner {
       else args.push('--resume', chat.sessionId);
 
       const env = this.accounts.env(account as never);
-      const child = spawn('claude', args, { cwd: workdir, env });
+      const child = spawn(cliEngine === 'claude' ? engineBin('claude') : claudeBin(), args, { cwd: workdir, env });
       const run: TurnRun = { child, stopped: false };
       this.runs.set(chat.id, run);
 
@@ -665,6 +702,165 @@ export class Runner {
           return;
         }
         const errText = (resultText || stderr || message.text || `Claude exited with code ${code}`).slice(-1200);
+        resolve({ ok: false, limit: false, error: errText, resetAt: null, usage, lines });
+      });
+    });
+  }
+
+  /** Codex, OpenCode and any other CLI: JSON lines or plain text. */
+  private execCliTurn(
+    chat: Chat,
+    def: CliEngine,
+    account: { id: string; label: string; configDir: string },
+    prompt: string,
+    message: ChatMessage,
+    workdir: string,
+  ): Promise<{ ok: boolean; limit: boolean; error?: string; resetAt: number | null; usage: Usage; lines: number }> {
+    return new Promise((resolve) => {
+      const hadTurns = this.countDoneTurns(chat) > 0;
+      const body = hadTurns ? `${digestChat(chat)}\n\n---\n\n${prompt}` : prompt;
+      const built = def.args({ prompt: body, model: chat.model, workdir, permission: chat.permission });
+      const child = spawn(engineBin(def.id), built.args, { cwd: workdir, env: this.accounts.env(account as never) });
+      const run: TurnRun = { child, stopped: false };
+      this.runs.set(chat.id, run);
+
+      let buffer = '';
+      let stderr = '';
+      let usage: Usage = { inputTokens: 0, outputTokens: 0 };
+      let lines = 0;
+      let failed = '';
+      const toolSteps = new Map<string, Step>();
+
+      const addStep = (step: Step) => {
+        message.steps = [...(message.steps || []), step];
+        this.streamMessage(chat, message, true);
+      };
+
+      const handle = (event: Record<string, unknown>) => {
+        const type = String(event.type || '');
+        const item = (event.item || {}) as Record<string, unknown>;
+        if (type === 'thread.started' && typeof event.thread_id === 'string') {
+          chat.sessionId = event.thread_id;
+          return;
+        }
+        if (type === 'turn.completed') {
+          const u = event.usage as Record<string, number> | undefined;
+          if (u) {
+            usage = {
+              inputTokens: usage.inputTokens + (u.input_tokens || 0),
+              outputTokens: usage.outputTokens + (u.output_tokens || 0),
+              cacheReadTokens: (usage.cacheReadTokens || 0) + (u.cached_input_tokens || 0),
+            };
+          }
+          return;
+        }
+        if (type === 'turn.failed' || type === 'error') {
+          const err = (event.error || {}) as Record<string, unknown>;
+          failed = String(err.message || event.message || 'The engine stopped.');
+          return;
+        }
+        if (!type.startsWith('item.')) return;
+        const kind = String(item.type || '');
+        const id = String(item.id || newId('step'));
+        if (kind === 'agent_message') {
+          if (type === 'item.completed' && typeof item.text === 'string') {
+            message.text += (message.text ? '\n\n' : '') + item.text;
+            this.streamMessage(chat, message);
+          }
+          return;
+        }
+        if (kind === 'command_execution') {
+          const cmd = String(item.command || '');
+          const existing = toolSteps.get(id);
+          if (!existing && type === 'item.started') {
+            const step: Step = { id, kind: 'bash', label: `$ ${truncate(cmd, 80)}`, detail: cmd, at: now(), ok: true };
+            toolSteps.set(id, step);
+            addStep(step);
+            return;
+          }
+          if (existing && type === 'item.completed') {
+            existing.output = truncate(String(item.aggregated_output || item.output || ''), 4000);
+            existing.ok = Number(item.exit_code ?? 0) === 0;
+            this.streamMessage(chat, message, true);
+          }
+          return;
+        }
+        if (kind === 'file_change' || kind === 'patch_apply') {
+          const changes = Array.isArray(item.changes) ? item.changes.length : 1;
+          lines += changes * 10;
+          const step: Step = { id, kind: 'edit', label: `Edit ${changes} file${changes === 1 ? '' : 's'}`, detail: truncate(JSON.stringify(item.changes || item), 300), at: now(), ok: true };
+          addStep(step);
+          return;
+        }
+        if (kind === 'reasoning') {
+          const text = String(item.text || item.summary || '');
+          if (text) addStep({ id, kind: 'think', label: 'Thinking', detail: truncate(text, 300), at: now(), ok: true });
+          return;
+        }
+        if (kind === 'mcp_tool_call' || kind === 'web_search') {
+          addStep({ id, kind: 'search', label: kind === 'web_search' ? 'Web search' : `Tool ${String(item.tool || '')}`, detail: truncate(JSON.stringify(item.arguments || item.query || ''), 240), at: now(), ok: true });
+        }
+      };
+
+      const plain = (text: string) => {
+        const clean = text.replace(/\u001b\[[0-9;?]*[a-zA-Z]/g, '').replace(/\r/g, '');
+        if (!clean.trim()) return;
+        message.text += clean;
+        this.streamMessage(chat, message);
+      };
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        buffer += chunk.toString();
+        if (def.parse === 'codex') {
+          let idx = buffer.indexOf('\n');
+          while (idx >= 0) {
+            const line = buffer.slice(0, idx).trim();
+            buffer = buffer.slice(idx + 1);
+            if (line) {
+              try { handle(JSON.parse(line) as Record<string, unknown>); } catch { plain(line); }
+            }
+            idx = buffer.indexOf('\n');
+          }
+        } else {
+          const rest = buffer;
+          buffer = '';
+          plain(rest);
+        }
+      });
+
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr = truncate(stderr + chunk.toString(), 6000);
+      });
+
+      child.on('error', (err) => {
+        this.runs.delete(chat.id);
+        resolve({ ok: false, limit: false, error: `Could not start ${def.label}: ${err.message}. Install it with: ${def.install}`, resetAt: null, usage, lines });
+      });
+
+      if (built.stdin) {
+        child.stdin.write(built.stdin);
+      }
+      child.stdin.end();
+
+      child.on('close', (code) => {
+        this.runs.delete(chat.id);
+        if (buffer.trim()) {
+          try { handle(JSON.parse(buffer) as Record<string, unknown>); } catch { plain(buffer); }
+        }
+        if (run.stopped) {
+          resolve({ ok: false, limit: false, error: message.error || 'Stopped.', resetAt: null, usage, lines });
+          return;
+        }
+        const limit = parseLimit(`${message.text}\n${stderr}\n${failed}`);
+        if (limit.limited) {
+          resolve({ ok: false, limit: true, error: limit.reason, resetAt: limit.resetAt, usage, lines });
+          return;
+        }
+        if (!failed && code === 0 && message.text.trim()) {
+          resolve({ ok: true, limit: false, resetAt: null, usage, lines });
+          return;
+        }
+        const errText = (failed || stderr || message.text || `${def.label} exited with code ${code}`).slice(-1200);
         resolve({ ok: false, limit: false, error: errText, resetAt: null, usage, lines });
       });
     });

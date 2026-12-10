@@ -5,6 +5,20 @@ import { md } from './md';
 import { useUi } from './ui';
 
 const MODELS = ['opus', 'sonnet', 'haiku'];
+const ENGINE_LABEL: Record<string, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  opencode: 'OpenCode',
+  demo: 'Demo agent',
+  openai: 'Custom model',
+};
+const ENGINE_MODELS: Record<string, string[]> = {
+  claude: MODELS,
+  codex: ['gpt-5-codex', 'gpt-5', 'o4-mini'],
+  opencode: ['', 'opencode/grok-code', 'opencode/qwen3-coder'],
+  demo: [],
+  openai: [],
+};
 const PERMISSIONS: { value: PermissionMode; label: string; hint: string }[] = [
   { value: 'plan', label: 'Read only', hint: 'Plan mode: it reads and plans, no writes' },
   { value: 'default', label: 'Ask first', hint: 'Claude Code asks before a tool runs' },
@@ -205,9 +219,12 @@ export function ChatPanel({ chatId, full = false }: { chatId: string; full?: boo
         ) : null}
 
         <div className="chips">
+          {chat.engine && chat.engine !== 'claude' && chat.engine !== 'openai' ? (
+            <span className="badge accent" title="Which engine runs this chat">{ENGINE_LABEL[chat.engine]}</span>
+          ) : null}
           {chat.providerId ? (
             <span className="badge accent" title="Runs a custom OpenAI-compatible model">{providerName(chat, ui.state.providers)}</span>
-          ) : (
+          ) : chat.engine === 'demo' ? null : (
             <>
               <button className="pill" onClick={() => setPopover(popover === 'account' ? null : 'account')} title="Which Claude account runs this chat">
                 <span className={`badge ${chat.accountId ? 'accent' : ''}`}>{accountLabel(chat, ui.state.accounts) || 'auto account'}</span>
@@ -269,18 +286,35 @@ export function ChatPanel({ chatId, full = false }: { chatId: string; full?: boo
 
           {popover === 'model' ? (
             <div className="menu above">
-              <div className="menu-label">Claude Code</div>
-              {chat.providerId ? null : MODELS.map((m) => (
-                <button key={m} className={`menu-item${chat.model === m ? ' hl' : ''}`} onClick={() => { void patch({ model: m }); setPopover(null); }}>
-                  {m}
-                  <span className="sub">{m === 'opus' ? 'deepest' : m === 'sonnet' ? 'everyday' : 'fastest'}</span>
-                </button>
-              ))}
-              {chat.providerId ? (
-                <button className="menu-item" onClick={() => { void patch({ providerId: null, agent: 'claude' }); setPopover(null); }}>
-                  Use Claude Code again
-                  <span className="sub">accounts stack</span>
-                </button>
+              <div className="menu-label">Engine</div>
+              {(['claude', 'codex', 'opencode', 'demo'] as const).map((id) => {
+                const info = ui.state.engines.find((e) => e.id === id);
+                const mine = ui.state.accounts.filter((a) => (a.engine || 'claude') === id);
+                return (
+                  <button
+                    key={id}
+                    className={`menu-item${chat.engine === id ? ' hl' : ''}`}
+                    onClick={() => { void patch({ engine: id }); setPopover(null); }}
+                  >
+                    {ENGINE_LABEL[id]}
+                    <span className="sub">
+                      {id === 'demo' ? 'no account needed'
+                        : info && !info.found ? 'not installed'
+                        : `${mine.filter((a) => a.state === 'ready').length}/${mine.length} ready`}
+                    </span>
+                  </button>
+                );
+              })}
+              {chat.engine !== 'openai' && chat.engine !== 'demo' ? (
+                <>
+                  <div className="menu-label">{ENGINE_LABEL[chat.engine]} models</div>
+                  {(ENGINE_MODELS[chat.engine] || []).map((m) => (
+                    <button key={m || 'default'} className={`menu-item${chat.model === m ? ' hl' : ''}`} onClick={() => { void patch({ model: m }); setPopover(null); }}>
+                      {m || 'engine default'}
+                      <span className="sub">{m === 'sonnet' ? 'everyday' : m === 'opus' ? 'deepest' : m === 'haiku' ? 'fastest' : ''}</span>
+                    </button>
+                  ))}
+                </>
               ) : null}
               <div className="menu-label">Custom models</div>
               {ui.state.providers.length === 0 ? (
@@ -372,6 +406,13 @@ export function ChatPanel({ chatId, full = false }: { chatId: string; full?: boo
 
           {popover === 'options' ? (
             <div className="menu above">
+              <div className="menu-label">How much it may do</div>
+              {PERMISSIONS.map((p) => (
+                <button key={p.value} className={`menu-item${chat.permission === p.value ? ' hl' : ''}`} onClick={() => { void patch({ permission: p.value }); setPopover(null); }}>
+                  {p.label}
+                  <span className="sub">{p.hint}</span>
+                </button>
+              ))}
               <div className="menu-label">This agent</div>
               <button className="menu-item" onClick={() => { void patch({ bell: !chat.bell }); setPopover(null); }}>{chat.bell ? 'Ring off' : 'Ring when done'}<span className="sub">bell</span></button>
               <button className="menu-item" onClick={async () => {
@@ -403,11 +444,9 @@ export function ChatPanel({ chatId, full = false }: { chatId: string; full?: boo
 
           <div className="composer-row">
             <button className={`pill${popover === 'model' ? ' on' : ''}`} onClick={() => setPopover(popover === 'model' ? null : 'model')}>
-              {chat.providerId ? providerName(chat, ui.state.providers) : `Claude · ${chat.model}`} ▾
+              {chat.providerId ? providerName(chat, ui.state.providers) : `${ENGINE_LABEL[chat.engine || 'claude']} · ${chat.model || 'default'}`} ▾
             </button>
-            <button className={`pill${popover === 'perm' ? ' on' : ''}`} onClick={() => setPopover(popover === 'perm' ? null : 'perm')}>
-              {PERMISSIONS.find((p) => p.value === chat.permission)?.label} ▾
-            </button>
+
             <button className="pill" title="Send later" onClick={() => setPopover(popover === 'schedule' ? null : 'schedule')}>⏰</button>
             <button className="pill" title="Voice typing" onClick={startVoice}>🎙</button>
             <div className="grow" />

@@ -27,6 +27,12 @@ export async function runDemoTurn(opts: {
   onStepOutput: (stepId: string, output: string) => void;
   shouldStop: () => boolean;
 }): Promise<DemoResult> {
+  // The studio sends its own brief. The demo agent answers with a real shot, so
+  // the whole studio works before any account is connected.
+  if (opts.prompt.includes('You are the Flock animation studio')) {
+    return runStudioDemo(opts);
+  }
+
   const steps = 6;
   let outputTokens = 0;
   const say = async (text: string) => {
@@ -86,6 +92,54 @@ export async function runDemoTurn(opts: {
   }
 
   return { ok: true, usage: { inputTokens: 120 + opts.prompt.length, outputTokens }, lines: body.split('\n').length, text: '' };
+}
+
+async function runStudioDemo(opts: {
+  prompt: string;
+  accountLabel: string;
+  onText: (chunk: string) => void;
+  onStep: (step: Step) => void;
+  onStepOutput: (stepId: string, output: string) => void;
+  shouldStop: () => boolean;
+}): Promise<DemoResult> {
+  const request = (opts.prompt.match(/Request:\s*([\s\S]*)$/)?.[1] || 'A short animated title').trim().slice(0, 120);
+  const styleName = (opts.prompt.match(/Style:\s*([^.\n]+)/)?.[1] || 'Minimal Mono').trim();
+  const palette = (opts.prompt.match(/Palette:\s*([^\n]+)/)?.[1] || '#0b0b0c, #ffffff, #ff4d2e, #8b8b8f, #f5f5f4')
+    .split(',').map((c) => c.trim()).filter(Boolean);
+  const [bg = '#0b0b0c', fg = '#ffffff', accent = '#ff4d2e', muted = '#8b8b8f'] = palette;
+  const words = request.replace(/[<>"`]/g, '').split(/\s+/).slice(0, 9).join(' ');
+
+  const step: Step = { id: newId('step'), kind: 'think', label: `Plan a shot in ${styleName}`, at: now(), ok: true };
+  opts.onStep(step);
+  await sleep(90);
+  opts.onStepOutput(step.id, `Request: ${words}\nPalette: ${palette.join(' ')}\nLength: 8s, looped`);
+  if (opts.shouldStop()) return { ok: false, usage: { inputTokens: 0, outputTokens: 0 }, lines: 0, text: '' };
+
+  opts.onText('Here is the shot. It loops at 8 seconds.\n\n```html\n');
+  const html = `<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  html,body{margin:0;height:100%;background:${bg};overflow:hidden;font-family:ui-sans-serif,system-ui,sans-serif}
+  .stage{position:absolute;inset:0;display:grid;place-items:center;color:${fg}}
+  .card{text-align:center;padding:0 8%}
+  .kicker{font-size:1.6vmin;letter-spacing:.34em;text-transform:uppercase;color:${accent};opacity:0;animation:up .7s .1s forwards}
+  h1{font-size:7.4vmin;line-height:1.02;letter-spacing:-.03em;margin:.35em 0 0;font-weight:600}
+  h1 span{display:inline-block;opacity:0;transform:translateY(.6em);animation:up .8s forwards}
+  .rule{width:12vmin;height:.35vmin;background:${accent};margin:1.6em auto 0;transform:scaleX(0);transform-origin:left;animation:grow 1.1s 1.1s forwards}
+  .sub{font-size:1.9vmin;color:${muted};margin-top:1.2em;opacity:0;animation:up .9s 1.5s forwards}
+  .dot{position:absolute;width:1.2vmin;height:1.2vmin;border-radius:50%;background:${accent};animation:drift 8s linear infinite}
+  @keyframes up{to{opacity:1;transform:none}}
+  @keyframes grow{to{transform:scaleX(1)}}
+  @keyframes drift{0%{transform:translate(0,0);opacity:.15}50%{opacity:.5}100%{transform:translate(6vmin,-4vmin);opacity:.15}}
+</style></head><body><div class="stage"><span class="dot" style="left:14%;top:22%"></span><span class="dot" style="right:16%;bottom:24%;animation-delay:2s"></span>
+<div class="card"><div class="kicker">${styleName}</div><h1>${words.split(' ').map((w, i) => `<span style="animation-delay:${0.25 + i * 0.07}s">${w}</span>`).join(' ')}</h1>
+<div class="rule"></div><div class="sub">Made in the Flock studio · demo agent</div></div></div></body></html>`;
+  for (const chunk of html.match(/[\s\S]{1,220}/g) || []) {
+    if (opts.shouldStop()) break;
+    opts.onText(chunk);
+    await sleep(6);
+  }
+  opts.onText('\n```\n\nThe demo agent wrote this shot. Connect Claude Code, Codex or OpenCode for a full turn.\n');
+  return { ok: true, usage: { inputTokens: 200, outputTokens: html.length / 4 }, lines: html.split('\n').length, text: '' };
 }
 
 export function demoTitle(prompt: string): string {

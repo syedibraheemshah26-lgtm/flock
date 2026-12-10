@@ -14,9 +14,13 @@ import type {
   Provider,
   Settings,
   StatsDay,
+  StudioShot,
+  StudioStyle,
   Usage,
 } from '../shared/types';
 import { storeRead, storeWrite } from './store';
+import { detectEngines, engineFound } from './engines';
+import { BUILTIN_STYLES, STYLE_SKILLS, styleById } from './studio';
 
 export const FLOCK_HOME = process.env.FLOCK_HOME || path.join(os.homedir(), '.flock');
 export const VAULT = process.env.FLOCK_VAULT || path.join(process.cwd(), 'vault');
@@ -73,7 +77,9 @@ export function emptyChat(projectId: string, title: string, extra: Partial<Chat>
     projectId,
     title,
     agent: 'claude',
+    engine: 'claude',
     providerId: null,
+    studioShotId: null,
     permission: 'acceptEdits',
     model: 'sonnet',
     accountId: null,
@@ -110,6 +116,8 @@ export class Vault {
   focuses: FocusView[] = [];
   settings: Settings = { ...DEFAULT_SETTINGS };
   stats: StatsDay[] = [];
+  shots: StudioShot[] = [];
+  customStyles: StudioStyle[] = [];
 
   // --- paths -----------------------------------------------------------------
   projectDir(id: string) { return path.join(this.root, 'projects', id); }
@@ -124,10 +132,13 @@ export class Vault {
   cardMetaFile(id: string) { return path.join(this.root, 'cards', `${id}.json`); }
   skillsDir() { return path.join(this.root, 'skills'); }
   trashDir() { return path.join(this.root, 'trash'); }
+  shotsDir() { return path.join(this.root, 'shots'); }
+  shotFile(id: string) { return path.join(this.shotsDir(), `${id}.json`); }
+  stylesFile() { return path.join(this.root, 'styles.json'); }
 
   // --- lifecycle -------------------------------------------------------------
   load(): void {
-    for (const d of ['projects', 'notes', 'cards', 'skills', 'trash']) {
+    for (const d of ['projects', 'notes', 'cards', 'skills', 'trash', 'shots']) {
       fs.mkdirSync(path.join(this.root, d), { recursive: true });
     }
 
@@ -136,6 +147,12 @@ export class Vault {
     this.providers = readJson<Provider[]>(path.join(this.root, 'providers.json'), []);
     this.focuses = readJson<FocusView[]>(path.join(this.root, 'focuses.json'), []);
     this.stats = readJson<StatsDay[]>(path.join(this.root, 'stats.json'), []);
+    this.customStyles = readJson<StudioStyle[]>(this.stylesFile(), []).filter((s) => s && s.id && s.name);
+    for (const f of safeList(this.shotsDir())) {
+      if (!f.endsWith('.json')) continue;
+      const shot = readJson<StudioShot | null>(path.join(this.shotsDir(), f), null);
+      if (shot) this.shots.push(shot);
+    }
 
     const projectsDir = path.join(this.root, 'projects');
     for (const name of safeList(projectsDir)) {
@@ -147,6 +164,8 @@ export class Vault {
         const chat = readJson<Chat | null>(path.join(this.chatsDir(project.id), f), null);
         if (!chat) continue;
         chat.status = 'idle';
+        // Older vaults had no engine field: a provider chat ran a custom model.
+        if (!chat.engine) chat.engine = chat.providerId ? 'openai' : 'claude';
         for (const m of chat.messages) if (m.status === 'running') m.status = 'stopped';
         this.chats.push(chat);
       }
@@ -182,7 +201,10 @@ export class Vault {
       });
     }
 
+    for (const a of this.accounts) if (!a.engine) a.engine = 'claude';
+
     if (this.projects.length === 0) this.seed();
+    this.seedStudio();
     this.sweepTrash();
   }
 
@@ -205,6 +227,37 @@ export class Vault {
     this.saveCanvas(canvas);
     this.saveProject(project);
     this.saveSettings();
+    this.seedStudio();
+  }
+
+  /** Skills and one example shot, so the studio is useful on the first open. */
+  private seedStudio(): void {
+    const skills: [string, string][] = [
+      ['animation-direction', '# Animation direction\n\n- One idea per shot. Say the idea in the first 0.5 s.\n- Motion has a reason: show cause, then effect.\n- 2 to 4 moving parts. More looks busy, not better.\n- Ease out on entry, ease in on exit. Never linear on both ends.\n- Keep the first and last frame calm, so the loop does not jump.\n- Text stays on screen at least 1.5 s.\n'],
+      ['motion-rules', '# Motion rules\n\n- Timing: 120 ms snap, 300 ms move, 600 ms slow reveal.\n- Stagger repeated elements by 60 to 90 ms.\n- Scale between 0.92 and 1.08. Bigger changes belong in the story, not in the easing.\n- Use transform and opacity only. They stay smooth.\n- Hold the last frame before the loop restarts.\n'],
+      ['video-export', '# Video export\n\n- Stage is 1920x1080. Keep the important content inside 90% of the frame.\n- Shots loop, so a recording of 6 to 12 seconds is enough.\n- No external assets: the file has to record and play from the shot alone.\n- Prefer CSS and canvas. Avoid heavy filters; they drop frames while recording.\n'],
+    ];
+    for (const [name, body] of skills) {
+      const file = path.join(this.skillsDir(), `${name}.md`);
+      if (!fs.existsSync(file)) writeText(file, body);
+    }
+    // One skill per studio style, so the agent reads the rules for that look.
+    for (const { name, body } of Object.values(STYLE_SKILLS)) {
+      const file = path.join(this.skillsDir(), `${name}.md`);
+      if (!fs.existsSync(file)) writeText(file, body);
+    }
+    if (this.shots.length === 0) {
+      this.createShot('Flock intro', BUILTIN_STYLES[0].id, `<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  html,body{margin:0;height:100%;background:#0b0b0c;overflow:hidden}
+  .stage{position:absolute;inset:0;display:grid;place-items:center;font-family:ui-sans-serif,system-ui,sans-serif;color:#fff}
+  h1{font-size:8vmin;letter-spacing:-.02em;margin:0;opacity:0;animation:in 1s .2s forwards}
+  p{font-size:2.4vmin;color:#8b8b8f;margin:.8em 0 0;opacity:0;animation:in 1s .8s forwards}
+  .dot{width:1.4vmin;height:1.4vmin;border-radius:50%;background:#ff4d2e;display:inline-block;margin-right:.6em;transform:scale(0);animation:pop .5s 1.6s forwards}
+  @keyframes in{to{opacity:1;transform:none}}
+  @keyframes pop{to{transform:scale(1)}}
+</style></head><body><div class="stage"><div><h1><span class="dot"></span>Flock</h1><p>many agents, one canvas</p></div></div></body></html>`);
+    }
   }
 
   state(): AppState {
@@ -220,9 +273,64 @@ export class Vault {
       skills: this.skills(),
       settings: this.settings,
       stats: this.stats,
-      runner: (process.env.FLOCK_RUNNER === 'demo' || !hasClaudeCli() ? 'demo' : 'claude') as 'claude' | 'demo',
-      version: '0.1.0',
+      engines: detectEngines(),
+      styles: [...BUILTIN_STYLES, ...this.customStyles],
+      shots: this.shots.slice().sort((a, b) => b.updatedAt - a.updatedAt),
+      runner: (process.env.FLOCK_RUNNER === 'demo' || (!engineFound('claude') && !engineFound('codex') && !engineFound('opencode')
+        ? 'demo'
+        : engineFound('claude') ? 'claude' : engineFound('codex') ? 'codex' : 'opencode')) as AppState['runner'],
+      version: '0.2.0',
     };
+  }
+
+  // --- animation studio -------------------------------------------------------
+  createShot(title: string, styleId: string, html = ''): StudioShot {
+    const shot: StudioShot = {
+      id: uid('shot'),
+      title: title || 'New shot',
+      styleId: styleId || BUILTIN_STYLES[0].id,
+      html,
+      chatId: null,
+      updatedAt: now(),
+    };
+    this.shots.push(shot);
+    this.saveShot(shot);
+    return shot;
+  }
+
+  saveShot(shot: StudioShot): void {
+    shot.updatedAt = now();
+    writeJson(this.shotFile(shot.id), shot);
+  }
+
+  shot(id: string): StudioShot | undefined { return this.shots.find((s) => s.id === id); }
+
+  deleteShot(id: string): void {
+    const shot = this.shot(id);
+    if (!shot) return;
+    try { fs.unlinkSync(this.shotFile(id)); } catch { /* ignore */ }
+    this.shots = this.shots.filter((s) => s.id !== id);
+    for (const chat of this.chats) if (chat.studioShotId === id) chat.studioShotId = null;
+  }
+
+  style(id: string): StudioStyle { return styleById(id, this.customStyles); }
+
+  addStyle(input: { name: string; note: string; palette?: string[] }): StudioStyle {
+    const style: StudioStyle = {
+      id: `own-${uid('style').slice(-8)}`,
+      name: input.name.trim() || 'My style',
+      note: input.note.trim(),
+      palette: (input.palette || []).filter(Boolean).slice(0, 6),
+      custom: true,
+    };
+    this.customStyles.push(style);
+    writeJson(this.stylesFile(), this.customStyles);
+    return style;
+  }
+
+  removeStyle(id: string): void {
+    this.customStyles = this.customStyles.filter((s) => s.id !== id);
+    writeJson(this.stylesFile(), this.customStyles);
   }
 
   // --- projects --------------------------------------------------------------
@@ -525,6 +633,17 @@ export function safeList(dir: string): string[] {
   }
 }
 
+// Where the Claude Code CLI lives. A managed host cannot keep a global npm
+// install, so the binary may sit in the project: FLOCK_CLAUDE_BIN, or a
+// dependency in node_modules/.bin/claude.
+export function claudeBin(): string {
+  const explicit = process.env.FLOCK_CLAUDE_BIN;
+  if (explicit) return explicit;
+  const local = path.join(process.cwd(), 'node_modules', '.bin', 'claude');
+  if (fs.existsSync(local)) return local;
+  return 'claude';
+}
+
 export function hasClaudeCli(): boolean {
   const paths = (process.env.PATH || '').split(path.delimiter);
   for (const p of paths) {
@@ -532,5 +651,8 @@ export function hasClaudeCli(): boolean {
       if (fs.existsSync(path.join(p, 'claude'))) return true;
     } catch { /* ignore */ }
   }
+  try {
+    if (fs.existsSync(claudeBin()) && path.isAbsolute(claudeBin())) return true;
+  } catch { /* ignore */ }
   return false;
 }
