@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "NODE_ENV=development tsx watch server/index.ts",
     "start": "NODE_ENV=production tsx server/index.ts",
+    "start:cloud": "NODE_ENV=production tsx server/cloud.ts",
+    "cloud": "npm install --omit=dev && npm run start:cloud",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "host": "npm run build && npm start",

@@ -7,14 +7,19 @@ The cloud does not run the app. It does two small jobs:
 
 The full app runs on your own computer (Electron) and on your phone (the web app from your desktop, or the APK). On the app you press **Install** for Claude Code, Codex, OpenCode or the DeepSeek Harness. Nothing about agents runs on the cloud.
 
+**The cloud must stay light.** It runs `server/cloud.ts`, a small entry file that loads only the landing page, sign-in and sync — no vault, no runner. On a 256 MB host, `npm install` of the *full* app runs out of memory and is killed before the server ever starts. `npm install --omit=dev` of the cloud entry is tiny (a few dozen small packages), so it fits.
+
 ## Turn on cloud mode
 
-Set one variable on the host:
+Set this variable on the host, and set the start command:
 
 | Key | Value |
 |---|---|
-| `FLOCK_CLOUD` | `1` |
 | `FLOCK_HOME` | a folder that stays across restarts, for example `/home/container/data/home` |
+
+The start command is `npm run cloud`, which installs only the small packages
+and then runs `server/cloud.ts`. Do not use `npm start` on the cloud. That
+loads the full app, and it will not fit.
 
 Accounts are made by people, not by the host. There is no master password
 anymore. A person signs up with an email and a password on the landing page
