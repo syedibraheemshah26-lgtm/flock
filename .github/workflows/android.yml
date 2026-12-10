@@ -56,8 +56,12 @@ jobs:
       - name: Make the file name clear
         run: |
           cd downloads
-          for f in *.apk; do [ -f "$f" ] && mv "$f" Flock-phone.apk; done
+          for f in *.apk; do
+            [ -f "$f" ] || continue
+            [ "$f" = "Flock-phone.apk" ] || mv -f "$f" Flock-phone.apk
+          done
           ls -la
+          exit 0
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: phone-app
