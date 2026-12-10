@@ -23,11 +23,21 @@ export function withToken(url: string): string {
   return `${url}${sep}token=${encodeURIComponent(token)}`;
 }
 
+// A device token from the cloud sign-in (stored on the phone). Sent as a
+// header so the cloud knows which account this request belongs to.
+function deviceToken(): string {
+  try { return localStorage.getItem('flock_device_token') || ''; } catch { return ''; }
+}
+
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const base = apiBase();
+  const headers: Record<string, string> = {};
+  const dt = deviceToken();
+  if (dt) headers['x-flock-device-token'] = dt;
+  if (body !== undefined) headers['content-type'] = 'application/json';
   const res = await fetch(withToken(base + url), {
     method,
-    headers: body === undefined ? undefined : { 'content-type': 'application/json' },
+    headers: Object.keys(headers).length ? headers : undefined,
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await res.text();
