@@ -32,15 +32,7 @@ jobs:
           mkdir -p android-app/app/src/main/assets/nodejs-project/dist
           cp dist-server/server.cjs android-app/app/src/main/assets/nodejs-project/server.cjs
           cp -r dist/* android-app/app/src/main/assets/nodejs-project/dist/
-          cat > android-app/app/src/main/assets/nodejs-project/main.js <<'EOF'
-const base = process.argv[2] || process.cwd();
-const nodeDir = base + '/nodejs-project';
-process.env.FLOCK_HOME = base + '/.flock';
-process.env.FLOCK_VAULT = base + '/vault';
-process.env.FLOCK_DIST = nodeDir + '/dist';
-process.env.NODE_ENV = 'production';
-require(nodeDir + '/server.cjs');
-EOF
+          printf '%s\n' 'const base = process.argv[2] || process.cwd();' 'const nodeDir = base + "/nodejs-project";' 'process.env.FLOCK_HOME = base + "/.flock";' 'process.env.FLOCK_VAULT = base + "/vault";' 'process.env.FLOCK_DIST = nodeDir + "/dist";' 'process.env.NODE_ENV = "production";' 'require(nodeDir + "/server.cjs");' > android-app/app/src/main/assets/nodejs-project/main.js
           printf '{\n  "name": "flock-phone",\n  "version": "0.1.0",\n  "main": "main.js"\n}\n' > android-app/app/src/main/assets/nodejs-project/package.json
 
       - name: Download the Node.js mobile runtime
