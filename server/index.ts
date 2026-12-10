@@ -13,6 +13,7 @@ import { FLOCK_HOME, newId, now, providerHasKey, setProviderKey, Vault } from '.
 import { initStore, storeStats } from './store';
 import { detectEngines } from './engines';
 import { skillForStyle, studioPrompt } from './studio';
+import { renderConfig, startCloudRender } from './render';
 
 // SERVER_PORT is what managed hosts (bot-hosting, Pterodactyl panels) assign.
 const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
@@ -463,6 +464,35 @@ app.post('/api/studio/styles', (req, res) => {
   });
   res.json(style);
   emit({ type: 'state' });
+});
+
+// Render a shot to MP4. "local" needs no work here: the browser records it.
+app.post('/api/studio/shots/:id/render', (req, res) => {
+  const shot = vault.shot(req.params.id);
+  if (!shot) return res.status(404).json({ error: 'not found' });
+  if (req.body?.where === 'local') {
+    shot.renderWhere = 'local';
+    shot.renderStatus = 'idle';
+    shot.renderMessage = 'Recorded on this device, in this browser. The file is lost if the window or the PC stops.';
+    vault.saveShot(shot);
+    emit({ type: 'state' });
+    return res.json({ ok: true, where: 'local', text: shot.renderMessage });
+  }
+  const where = 'cloud';
+  if (req.body?.where === undefined) return res.json({ config: { ...renderConfig(vault), token: '' } });
+  const result = startCloudRender(vault, shot, () => emit({ type: 'state' }));
+  res.json({ ok: result.ok, where, text: result.text });
+});
+
+// The finished MP4, served from the vault.
+app.get('/api/studio/shots/:id/video', (req, res) => {
+  const shot = vault.shot(req.params.id);
+  if (!shot?.mp4) return res.status(404).json({ error: 'This shot has no video yet.' });
+  const file = path.join(vault.root, shot.mp4);
+  if (!fs.existsSync(file)) return res.status(404).json({ error: 'The video file is gone.' });
+  res.setHeader('content-type', 'video/mp4');
+  res.setHeader('content-disposition', `inline; filename="${(shot.title || 'shot').replace(/[^\w.-]+/g, '-')}.mp4"`);
+  fs.createReadStream(file).pipe(res);
 });
 
 app.delete('/api/studio/styles/:id', (req, res) => {

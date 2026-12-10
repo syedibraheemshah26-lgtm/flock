@@ -38,6 +38,12 @@ export const DEFAULT_SETTINGS: Settings = {
   canvasOnly: false,
   editor: 'code',
   reduceMotion: false,
+  githubRepo: '',
+  githubBranch: 'main',
+  githubToken: '',
+  renderSeconds: 8,
+  renderFps: 30,
+  renderSize: '1920x1080',
 };
 
 export function readJson<T>(file: string, fallback: T): T {
@@ -151,7 +157,16 @@ export class Vault {
     for (const f of safeList(this.shotsDir())) {
       if (!f.endsWith('.json')) continue;
       const shot = readJson<StudioShot | null>(path.join(this.shotsDir(), f), null);
-      if (shot) this.shots.push(shot);
+      // Shots made before cloud renders exist have no render fields.
+      if (shot) {
+        this.shots.push({
+          ...shot,
+          renderWhere: shot.renderWhere || 'cloud',
+          renderStatus: shot.renderStatus || 'idle',
+          renderMessage: shot.renderMessage || '',
+          mp4: shot.mp4 ?? null,
+        });
+      }
     }
 
     const projectsDir = path.join(this.root, 'projects');
@@ -235,7 +250,7 @@ export class Vault {
     const skills: [string, string][] = [
       ['animation-direction', '# Animation direction\n\n- One idea per shot. Say the idea in the first 0.5 s.\n- Motion has a reason: show cause, then effect.\n- 2 to 4 moving parts. More looks busy, not better.\n- Ease out on entry, ease in on exit. Never linear on both ends.\n- Keep the first and last frame calm, so the loop does not jump.\n- Text stays on screen at least 1.5 s.\n'],
       ['motion-rules', '# Motion rules\n\n- Timing: 120 ms snap, 300 ms move, 600 ms slow reveal.\n- Stagger repeated elements by 60 to 90 ms.\n- Scale between 0.92 and 1.08. Bigger changes belong in the story, not in the easing.\n- Use transform and opacity only. They stay smooth.\n- Hold the last frame before the loop restarts.\n'],
-      ['video-export', '# Video export\n\n- Stage is 1920x1080. Keep the important content inside 90% of the frame.\n- Shots loop, so a recording of 6 to 12 seconds is enough.\n- No external assets: the file has to record and play from the shot alone.\n- Prefer CSS and canvas. Avoid heavy filters; they drop frames while recording.\n'],
+      ['video-export', '# Video export\n\n- Stage is 1920x1080. Keep the important content inside 90% of the frame.\n- Shots loop, so a recording of 6 to 12 seconds is enough.\n- No external assets: the file has to record and play from the shot alone.\n- Prefer CSS and canvas. Avoid heavy filters; they drop frames while recording.\n- Cloud render seeks the page frame by frame. A canvas shot can define window.__flockSeek(ms) to draw the frame for a time.\n- Do not start a video or an audio file. There is no sound in a cloud render.\n'],
     ];
     for (const [name, body] of skills) {
       const file = path.join(this.skillsDir(), `${name}.md`);
@@ -271,7 +286,9 @@ export class Vault {
       providers: this.providers.map((p) => ({ ...p, hasKey: providerHasKey(p.id) })),
       focuses: this.focuses,
       skills: this.skills(),
-      settings: this.settings,
+      // The GitHub token stays on the server; the browser only learns if one is saved.
+      settings: { ...this.settings, githubToken: '' } as unknown as Settings,
+      hasGithubToken: Boolean(this.settings.githubToken),
       stats: this.stats,
       engines: detectEngines(),
       styles: [...BUILTIN_STYLES, ...this.customStyles],
@@ -292,6 +309,10 @@ export class Vault {
       html,
       chatId: null,
       updatedAt: now(),
+      renderWhere: 'cloud',
+      renderStatus: 'idle',
+      renderMessage: '',
+      mp4: null,
     };
     this.shots.push(shot);
     this.saveShot(shot);

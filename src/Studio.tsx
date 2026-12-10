@@ -28,6 +28,12 @@ export function StudioView() {
   const [busy, setBusy] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [recording, setRecording] = useState(false);
+  const [renderOpen, setRenderOpen] = useState(false);
+  const [where, setWhere] = useState<'cloud' | 'local'>('cloud');
+  const [ghRepo, setGhRepo] = useState(state.settings.githubRepo || '');
+  const [ghBranch, setGhBranch] = useState(state.settings.githubBranch || 'main');
+  const [ghToken, setGhToken] = useState('');
+  const [ghSeconds, setGhSeconds] = useState(String(state.settings.renderSeconds || 8));
   const [newStyle, setNewStyle] = useState(false);
   const [styleName, setStyleName] = useState('');
   const [styleNote, setStyleNote] = useState('');
@@ -122,6 +128,40 @@ export function StudioView() {
     recorder.current = null;
   };
 
+  const saveGithub = async () => {
+    try {
+      await api.patch('/api/settings', {
+        githubRepo: ghRepo.trim(),
+        githubBranch: ghBranch.trim() || 'main',
+        renderSeconds: Number(ghSeconds) || 8,
+        ...(ghToken.trim() ? { githubToken: ghToken.trim() } : {}),
+      });
+      setGhToken('');
+      ui.refresh();
+      ui.toast('Saved. The token stays on the server.');
+    } catch (err) {
+      ui.toast(String(err), 'error');
+    }
+  };
+
+  const renderOnCloud = async () => {
+    if (!shot) return;
+    try {
+      const res = await api.post<{ ok: boolean; text: string }>(`/api/studio/shots/${shot.id}/render`, { where: 'cloud' });
+      ui.toast(res.text, res.ok ? 'info' : 'warn');
+      ui.refresh();
+    } catch (err) {
+      ui.toast(String(err), 'error');
+    }
+  };
+
+  const pickWhere = async (next: 'cloud' | 'local') => {
+    setWhere(next);
+    if (!shot) return;
+    await api.post(`/api/studio/shots/${shot.id}/render`, { where: next });
+    ui.refresh();
+  };
+
   const addStyle = async () => {
     if (!styleName.trim()) return;
     const created = await api.post<{ id: string }>('/api/studio/styles', { name: styleName, note: styleNote });
@@ -204,16 +244,93 @@ export function StudioView() {
           <button className="pill" onClick={() => setNewStyle((v) => !v)} title="Add your own style">+ Style</button>
           <div className="grow" />
           <button className="btn tiny" onClick={saveHtml} disabled={!shot?.html}>Save HTML</button>
-          {recording ? (
-            <button className="btn tiny danger" onClick={stopRecording}>Stop ●</button>
-          ) : (
-            <button className="btn tiny primary" onClick={() => void startRecording()} disabled={!shot?.html}>Record</button>
-          )}
+          {shot?.mp4 ? <a className="btn tiny" href={`/api/studio/shots/${shot.id}/video`} download>MP4</a> : null}
+          <button
+            className={`btn tiny${renderOpen ? '' : ' primary'}`}
+            onClick={() => setRenderOpen((v) => !v)}
+            title="Make a video from this shot"
+          >
+            Render{shot?.renderStatus === 'running' || shot?.renderStatus === 'queued' ? ' ●' : ''}
+          </button>
           <button className={`btn tiny ghost${chatOpen ? ' on' : ''}`} onClick={() => setChatOpen((v) => !v)} title="Show the agent">
             Agent
           </button>
           <button className="btn tiny danger" onClick={() => void removeShot()} disabled={!shot} title="Delete this shot">Delete</button>
         </header>
+
+        {renderOpen ? (
+          <div className="studio-render">
+            <div className="render-options">
+              <button
+                className={`render-opt${where === 'cloud' ? ' on' : ''}`}
+                onClick={() => void pickWhere('cloud')}
+              >
+                <b>Cloud render · GitHub</b>
+                <span>
+                  Runs on GitHub, not on this PC. The MP4 goes into your repository as well, so it stays there when
+                  your PC stops. It takes one to three minutes. You need a GitHub token with the workflow right.
+                </span>
+              </button>
+              <button
+                className={`render-opt${where === 'local' ? ' on' : ''}`}
+                onClick={() => void pickWhere('local')}
+              >
+                <b>This device</b>
+                <span>
+                  Records the stage in this browser, with the CPU of this PC. Quick and private. Keep the window open:
+                  if the app or the PC stops before you press Stop, the recording is gone.
+                </span>
+              </button>
+            </div>
+
+            {where === 'cloud' ? (
+              <div className="render-body">
+                <div className="studio-style-form">
+                  <input placeholder="GitHub repo: owner/name" value={ghRepo} onChange={(e) => setGhRepo(e.target.value)} />
+                  <input placeholder="Branch" value={ghBranch} onChange={(e) => setGhBranch(e.target.value)} />
+                  <input
+                    placeholder={state.hasGithubToken ? 'Token saved · paste a new one to replace it' : 'GitHub token (repo + workflow rights)'}
+                    value={ghToken}
+                    type="password"
+                    onChange={(e) => setGhToken(e.target.value)}
+                  />
+                  <input className="narrow" placeholder="Seconds" value={ghSeconds} onChange={(e) => setGhSeconds(e.target.value)} />
+                  <button className="btn tiny primary" onClick={() => void saveGithub()} disabled={!ghRepo.trim()}>Save GitHub settings</button>
+                </div>
+                <div className="render-row">
+                  <button
+                    className="btn tiny primary"
+                    onClick={() => void renderOnCloud()}
+                    disabled={!shot?.html || shot?.renderStatus === 'running' || shot?.renderStatus === 'queued'}
+                  >
+                    {shot?.renderStatus === 'running' || shot?.renderStatus === 'queued' ? 'Rendering…' : 'Render on GitHub'}
+                  </button>
+                  {shot?.mp4 ? (
+                    <>
+                      <a className="btn tiny" href={`/api/studio/shots/${shot.id}/video`} download>Download MP4</a>
+                      <a className="hint" href={`/api/studio/shots/${shot.id}/video`} target="_blank" rel="noreferrer">Open in a new tab</a>
+                    </>
+                  ) : null}
+                </div>
+              </div>
+            ) : (
+              <div className="render-row">
+                {recording ? (
+                  <button className="btn tiny danger" onClick={stopRecording}>Stop ●</button>
+                ) : (
+                  <button className="btn tiny primary" onClick={() => void startRecording()} disabled={!shot?.html}>Record now</button>
+                )}
+                <span className="hint">Uses this PC. The browser asks which window to record: choose this tab.</span>
+              </div>
+            )}
+
+            {shot?.renderMessage ? (
+              <div className={`render-note${shot.renderStatus === 'failed' ? ' bad' : shot.renderStatus === 'done' ? ' good' : ''}`}>
+                {shot.renderMessage}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
 
         {newStyle ? (
           <div className="studio-style-form">

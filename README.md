@@ -148,13 +148,18 @@ app and exports to video.
 - **Make it**: write what happens. The agent gets the style, the shot rules and
   the animation skills, then returns one self-contained HTML document.
 - **Change it**: ask for a fix. The agent gets the current shot and edits it.
-- **Save HTML** downloads the shot. **Record** records the stage to WebM
-  (`getDisplayMedia`; pick the window).
+- **Save HTML** downloads the shot.
+- **Render** makes the video. Pick one of two ways, each with a description:
+  **Cloud render · GitHub** builds the MP4 in your repository with
+  `.github/workflows/render.yml` (the PC can be off, and the video stays in the
+  repo), or **This device** records the browser tab (quick, but the file is lost
+  if the window or the PC stops). See [RENDER.md](RENDER.md).
 - Skills live in `vault/skills` as `animation-direction`, `motion-rules` and
   `video-export`, so you can edit the direction rules yourself.
 
-Shots live in `vault/shots/<id>.json`, next to the rest of your work. The demo
-agent makes a real shot too, so the studio works before any account exists.
+Shots live in `vault/shots/<id>.json`, next to the rest of your work. Rendered
+MP4s land in `vault/renders/`. The demo agent makes a real shot too, so the
+studio works before any account exists.
 
 ## Custom models (OpenAI-compatible)
 

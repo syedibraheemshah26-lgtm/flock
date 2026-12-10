@@ -41,6 +41,13 @@ export interface StudioShot {
   html: string;
   chatId: string | null;
   updatedAt: number;
+  /** Where the next render happens. Cloud = GitHub Actions, local = this device. */
+  renderWhere: 'cloud' | 'local';
+  renderStatus: 'idle' | 'queued' | 'running' | 'done' | 'failed';
+  /** Plain words for the studio: what the render is doing, or why it failed. */
+  renderMessage: string;
+  /** Name of the finished MP4 inside the vault renders folder, or null. */
+  mp4: string | null;
 }
 
 /** A model endpoint that talks the OpenAI chat completions API. */
@@ -210,6 +217,13 @@ export interface Settings {
   canvasOnly: boolean;
   editor: string;
   reduceMotion: boolean;
+  /** Cloud render: where the MP4 is built. The token never leaves the server. */
+  githubRepo: string;
+  githubBranch: string;
+  githubToken: string;
+  renderSeconds: number;
+  renderFps: number;
+  renderSize: string;
 }
 
 export interface StatsDay {
@@ -235,6 +249,8 @@ export interface AppState {
   engines: EngineInfo[];
   styles: StudioStyle[];
   shots: StudioShot[];
+  /** True when a GitHub token sits in the vault, so cloud renders can run. */
+  hasGithubToken: boolean;
   runner: 'claude' | 'demo' | 'codex' | 'opencode';
   version: string;
 }
