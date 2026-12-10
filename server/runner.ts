@@ -719,7 +719,7 @@ export class Runner {
     return new Promise((resolve) => {
       const hadTurns = this.countDoneTurns(chat) > 0;
       const body = hadTurns ? `${digestChat(chat)}\n\n---\n\n${prompt}` : prompt;
-      const built = def.args({ prompt: body, model: chat.model, workdir, permission: chat.permission });
+      const built = def.args({ prompt: body, model: chat.model, workdir, permission: chat.permission, configDir: account.configDir });
       const child = spawn(engineBin(def.id), built.args, { cwd: workdir, env: this.accounts.env(account as never) });
       const run: TurnRun = { child, stopped: false };
       this.runs.set(chat.id, run);

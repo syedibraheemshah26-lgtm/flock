@@ -14,6 +14,8 @@ export interface TurnArgs {
   model: string;
   workdir: string;
   permission: PermissionMode;
+  /** The account folder: some engines keep their own settings here. */
+  configDir: string;
 }
 
 export interface CliEngine {
@@ -37,6 +39,10 @@ export interface CliEngine {
   /** Models offered in the composer. */
   models: string[];
   defaultModel: string;
+  /** Packages for the Install button. Empty means: no one-click install. */
+  packages: string[];
+  /** A short warning next to the Install button. */
+  note: string;
 }
 
 const HOME = process.env.FLOCK_HOME || path.join(os.homedir(), '.flock');
@@ -45,12 +51,30 @@ const HOME = process.env.FLOCK_HOME || path.join(os.homedir(), '.flock');
 export function engineBin(id: CliEngineId): string {
   const custom = process.env[`FLOCK_${id.toUpperCase()}_BIN`];
   if (custom) return custom;
-  const names = id === 'claude' ? ['claude'] : id === 'codex' ? ['codex'] : ['opencode'];
+  const names = id === 'claude' ? ['claude'] : id === 'codex' ? ['codex'] : id === 'deepseek' ? ['dsh'] : ['opencode'];
   for (const name of names) {
     const local = path.join(process.cwd(), 'node_modules', '.bin', name);
     if (fs.existsSync(local)) return local;
   }
-  return id === 'codex' ? 'codex' : id === 'opencode' ? 'opencode' : 'claude';
+  return names[0];
+}
+
+/**
+ * DeepSeek Harness picks its model from the profile config, not from a flag, so
+ * a small overlay file carries the model the chat asked for. The overlay is
+ * written only when the model changes.
+ */
+export function modelPatch(configDir: string, model: string): string | null {
+  if (!model) return null;
+  const file = path.join(configDir, 'flock-model.yml');
+  const body = `# Written by Flock: the model this account uses.\n- id: agent-default-model\n  config:\n    provider: deepseek-official\n    model: ${model}\n`;
+  try {
+    fs.mkdirSync(configDir, { recursive: true });
+    if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== body) fs.writeFileSync(file, body, 'utf8');
+    return file;
+  } catch {
+    return null;
+  }
 }
 
 export const ENGINES: Record<CliEngineId, CliEngine> = {
@@ -79,6 +103,8 @@ export const ENGINES: Record<CliEngineId, CliEngine> = {
     parse: 'claude',
     models: ['opus', 'sonnet', 'haiku'],
     defaultModel: 'sonnet',
+    packages: ['@anthropic-ai/claude-code'],
+    note: '',
   },
   codex: {
     id: 'codex',
@@ -107,6 +133,8 @@ export const ENGINES: Record<CliEngineId, CliEngine> = {
     parse: 'codex',
     models: ['gpt-5-codex', 'gpt-5', 'o4-mini'],
     defaultModel: 'gpt-5-codex',
+    packages: ['@openai/codex'],
+    note: '',
   },
   opencode: {
     id: 'opencode',
@@ -134,10 +162,47 @@ export const ENGINES: Record<CliEngineId, CliEngine> = {
     parse: 'text',
     models: ['opencode/grok-code', 'opencode/qwen3-coder', 'opencode/kimi-k2'],
     defaultModel: '',
+    packages: ['opencode-ai'],
+    note: 'The free daily models need an OpenCode sign-in.',
+  },
+  // DeepSeek Harness: an agent CLI from DeepSeek. It runs a whole turn in one
+  // shot with `dsh headless`, and it takes your own DeepSeek API key.
+  deepseek: {
+    id: 'deepseek',
+    label: 'DeepSeek Harness',
+    command: 'dsh',
+    install: 'npm install -g @deepseek-ai/dsh',
+    free: 'Your own DeepSeek API key, paid per token',
+    configDir: (dir) => path.join(dir, 'deepseek'),
+    env: (configDir, token) => {
+      const env: NodeJS.ProcessEnv = { ...process.env, DSH_HOME: configDir };
+      if (token) env.DEEPSEEK_API_KEY = token;
+      return env;
+    },
+    args: ({ prompt, model, permission, configDir }) => {
+      // --patch must follow the profile name, and the harness reads options in
+      // order, so the model overlay goes first.
+      const args = ['headless'];
+      const patch = modelPatch(configDir, model);
+      if (patch) args.push('--patch', patch);
+      // Headless asks before it writes, so a turn would wait forever. "never" ends that.
+      args.push('--approval-policy', 'never');
+      args.push('--permission-mode', permission === 'plan' || permission === 'default' ? 'read-only' : 'workspace-write');
+      args.push(prompt);
+      return { args, stdin: '' };
+    },
+    loginArgs: ['--version'],
+    testArgs: () => ['headless', '--approval-policy', 'never', '--permission-mode', 'read-only', 'Reply with exactly: OK'],
+    hint: () => 'The harness signs in with an API key. Paste the key into this account, then press Test.',
+    parse: 'text',
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
+    defaultModel: 'deepseek-flash',
+    packages: ['@deepseek-ai/dsh'],
+    note: 'Needs Node.js 24.9 or newer. The harness is a developer preview, so expect changes.',
   },
 };
 
-export const ENGINE_ORDER: CliEngineId[] = ['claude', 'codex', 'opencode'];
+export const ENGINE_ORDER: CliEngineId[] = ['claude', 'codex', 'opencode', 'deepseek'];
 
 export function engine(id: CliEngineId): CliEngine {
   return ENGINES[id] || ENGINES.claude;
@@ -170,6 +235,8 @@ export function detectEngines(force = false): EngineInfo[] {
       free: e.free,
       install: e.install,
       login: e.hint(path.join(HOME, 'accounts', '<account>', id)),
+      packages: e.packages,
+      note: e.note,
     };
   });
   cache = { at: Date.now(), list };

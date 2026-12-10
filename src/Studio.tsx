@@ -4,12 +4,13 @@ import { api } from './api';
 import { ChatPanel } from './Chat';
 import { useUi } from './ui';
 
-type StudioEngine = 'claude' | 'codex' | 'opencode' | 'demo';
+type StudioEngine = 'claude' | 'codex' | 'opencode' | 'deepseek' | 'demo';
 
 const ENGINES: { id: StudioEngine; label: string; models: string[] }[] = [
   { id: 'claude', label: 'Claude Code', models: ['sonnet', 'opus', 'haiku'] },
   { id: 'codex', label: 'Codex', models: ['gpt-5-codex', 'gpt-5', 'o4-mini'] },
   { id: 'opencode', label: 'OpenCode', models: ['', 'opencode/grok-code', 'opencode/qwen3-coder'] },
+  { id: 'deepseek', label: 'DeepSeek Harness', models: ['deepseek-flash', 'deepseek-v4-pro'] },
   { id: 'demo', label: 'Demo agent', models: [''] },
 ];
 

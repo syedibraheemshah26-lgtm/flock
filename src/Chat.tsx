@@ -9,6 +9,7 @@ const ENGINE_LABEL: Record<string, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
   opencode: 'OpenCode',
+  deepseek: 'DeepSeek Harness',
   demo: 'Demo agent',
   openai: 'Custom model',
 };
@@ -16,6 +17,7 @@ const ENGINE_MODELS: Record<string, string[]> = {
   claude: MODELS,
   codex: ['gpt-5-codex', 'gpt-5', 'o4-mini'],
   opencode: ['', 'opencode/grok-code', 'opencode/qwen3-coder'],
+  deepseek: ['deepseek-flash', 'deepseek-v4-pro'],
   demo: [],
   openai: [],
 };
@@ -299,7 +301,7 @@ export function ChatPanel({ chatId, full = false }: { chatId: string; full?: boo
           {popover === 'model' ? (
             <div className="menu above">
               <div className="menu-label">Engine</div>
-              {(['claude', 'codex', 'opencode', 'demo'] as const).map((id) => {
+              {(['claude', 'codex', 'opencode', 'deepseek', 'demo'] as const).map((id) => {
                 const info = ui.state.engines.find((e) => e.id === id);
                 const mine = ui.state.accounts.filter((a) => (a.engine || 'claude') === id);
                 return (

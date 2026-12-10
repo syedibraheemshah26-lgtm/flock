@@ -56,7 +56,7 @@ No `claude` command on the machine? Flock runs a **demo agent** instead. It writ
 real files, takes real snapshots and can be undone, so the whole app works without
 an account. The badge at the top of the sidebar says `claude` or `demo`.
 
-## Engines: Claude, Codex, OpenCode, or your own model
+## Engines: Claude, Codex, OpenCode, DeepSeek, or your own model
 
 A chat runs on one **engine**. Pick it in the composer's model pill, or set it when
 you open the panel **Agents**:
@@ -66,12 +66,25 @@ you open the panel **Agents**:
 | **Claude Code** | your Claude plan, 5-hour window per account | `claude setup-token` |
 | **Codex** | ChatGPT plan limits, free allowance on some plans | `codex login` |
 | **OpenCode** | free daily models (Grok Code, Qwen3 Coder) | `opencode auth login` |
+| **DeepSeek Harness** | your own DeepSeek API key, paid per token | paste the API key |
 | **Custom model** | whatever your endpoint allows | API key in Settings |
 | **Demo agent** | none needed | none |
 
+Every engine has a **model list**, so you choose the engine first and the model
+right after it in the composer. DeepSeek Harness offers `deepseek-flash` and
+`deepseek-v4-pro`; the harness has no model flag, so Flock writes the choice into
+a small profile overlay inside the account folder.
+
 Flock finds each CLI on the PATH, in `node_modules/.bin`, or through
-`FLOCK_CLAUDE_BIN`, `FLOCK_CODEX_BIN` and `FLOCK_OPENCODE_BIN`. If a CLI is
-missing, the engine says *not installed* and gives you the install command.
+`FLOCK_CLAUDE_BIN`, `FLOCK_CODEX_BIN`, `FLOCK_OPENCODE_BIN` and
+`FLOCK_DEEPSEEK_BIN`. If a CLI is missing, the engine says *not installed* and
+shows an **Install** button: it runs `npm install --save <package>` in the app
+folder, so no server setup is needed. A signed-in account is always a separate
+step.
+
+**DeepSeek Harness** runs your turn with `dsh headless --approval-policy never`,
+so it never stops to ask a question in a shell it cannot see. It needs Node.js
+24.9 or newer, and it is a developer preview, so its flags can change.
 
 Every engine has its own account stack, so free daily caps add up: two Codex
 accounts, two opencode accounts and three Claude accounts give seven windows.
@@ -160,6 +173,23 @@ app and exports to video.
 Shots live in `vault/shots/<id>.json`, next to the rest of your work. Rendered
 MP4s land in `vault/renders/`. The demo agent makes a real shot too, so the
 studio works before any account exists.
+
+## Skills, including 3D models with Sculta
+
+A skill is a short file of rules that goes into the agent's prompt. Type `/` in
+the composer to attach one to a chat. Flock writes these on the first open, in
+`vault/skills`:
+
+- `animation-direction`, `motion-rules`, `video-export`, plus one skill per
+  studio style.
+- `sculta-3d`: how to build real 3D parts with [Sculta](https://github.com/wrong-nebula/sculta),
+  a small pure-Rust modeler. It needs no install — the skill tells the agent to
+  run `npx -y sculta-3d eval --strict --scene --out part.glb`, so an agent can
+  make a watertight part, a `.step` file for CAD, a PNG preview, or an SVG
+  blueprint in one turn. Sculta also speaks MCP; the skill holds the JSON block
+  if you want to wire that up.
+
+Edit any file in `vault/skills` and the next turn reads your version.
 
 ## Custom models (OpenAI-compatible)
 
@@ -256,6 +286,8 @@ A hosted database needs a sync step that is not built yet.
 | `FLOCK_HOME` | Where account, provider keys and the database live, default `~/.flock` |
 | `FLOCK_RUNNER` | `demo` forces the demo agent, `claude` forces the CLI |
 | `FLOCK_CLAUDE_BIN` | Path to the `claude` command, if it is not on the PATH |
+| `FLOCK_CODEX_BIN`, `FLOCK_OPENCODE_BIN`, `FLOCK_DEEPSEEK_BIN` | Same, for the other engines |
+| `FLOCK_GITHUB_TOKEN` | A GitHub token for cloud renders, instead of pasting it in the studio |
 | `FLOCK_STORE` | `sqlite` mirrors every write into a SQLite database |
 | `FLOCK_PASSWORD` | Cloud gate: a password before anything opens |
 | `FLOCK_REMOTE=1` | Every API and WebSocket call needs the remote token |

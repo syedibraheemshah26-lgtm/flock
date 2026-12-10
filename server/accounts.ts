@@ -211,6 +211,10 @@ export class AccountStack {
       // `opencode auth login` is a full screen app: it cannot run here.
       return { ok: false, text: `Run this in a terminal:\n\n${def.hint(a.configDir)}\n\nThen press Test.` };
     }
+    if (def.id === 'deepseek') {
+      // The harness takes an API key, so there is no link to open.
+      return { ok: false, text: `${def.hint(a.configDir)}\n\nFlock keeps the key in this account's folder and hands it to the harness as DEEPSEEK_API_KEY.` };
+    }
     return new Promise((resolve) => {
       const child = spawn(engineBin(def.id), def.loginArgs, { env: this.env(a), cwd: a.configDir });
       let out = '';

@@ -5,13 +5,13 @@ import path from 'node:path';
 import QRCode from 'qrcode';
 import { spawn } from 'node:child_process';
 import { WebSocketServer, type WebSocket } from 'ws';
-import type { Canvas, Chat, ServerEvent } from '../shared/types';
+import type { Canvas, Chat, CliEngineId, ServerEvent } from '../shared/types';
 import { AccountStack, ACCOUNTS_DIR } from './accounts';
 import { hasGit, mergeBranch, worktreeAdd } from './git';
 import { Runner } from './runner';
 import { FLOCK_HOME, newId, now, providerHasKey, setProviderKey, Vault } from './vault';
 import { initStore, storeStats } from './store';
-import { detectEngines } from './engines';
+import { detectEngines, ENGINES } from './engines';
 import { skillForStyle, studioPrompt } from './studio';
 import { renderConfig, startCloudRender } from './render';
 
@@ -19,6 +19,9 @@ import { renderConfig, startCloudRender } from './render';
 const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
 const REMOTE_ONLY = process.env.FLOCK_REMOTE === '1';
+
+// One package install at a time, so two clicks cannot fight over node_modules.
+let installRunning = false;
 
 const vault = new Vault();
 vault.load();
@@ -383,6 +386,40 @@ app.post('/api/accounts', (req, res) => {
 });
 
 app.get('/api/engines', (_req, res) => res.json(detectEngines(true)));
+
+// Install one engine into the app folder. A global install needs root, so the
+// packages go into node_modules and engineBin finds them there.
+app.post('/api/engines/:id/install', (req, res) => {
+  const id = String(req.params.id) as CliEngineId;
+  const def = ENGINES[id];
+  if (!def) return res.status(404).json({ ok: false, text: 'Unknown engine.' });
+  if (installRunning) return res.status(409).json({ ok: false, text: 'Another install is still running.' });
+  if (!def.packages.length) return res.json({ ok: false, text: `No one-click install for ${def.label}. Run this by hand: ${def.install}` });
+
+  installRunning = true;
+  const args = ['install', '--save', '--no-audit', '--no-fund', ...def.packages];
+  const child = spawn('npm', args, { cwd: process.cwd(), env: process.env });
+  let out = '';
+  const keep = (chunk: Buffer) => { out = `${out}${chunk.toString()}`.slice(-4000); };
+  child.stdout.on('data', keep);
+  child.stderr.on('data', keep);
+  child.on('error', (err) => {
+    installRunning = false;
+    res.json({ ok: false, text: `npm could not start: ${String(err)}` });
+  });
+  child.on('close', (code) => {
+    installRunning = false;
+    detectEngines(true);
+    emit({ type: 'state' });
+    const tail = out.trim().split('\n').slice(-4).join('\n');
+    res.json({
+      ok: code === 0,
+      text: code === 0
+        ? `${def.label} is installed. Press Test on an account to be sure it runs.`
+        : `The install stopped with code ${code}. Last lines:\n${tail}`,
+    });
+  });
+});
 
 app.patch('/api/accounts/:id', (req, res) => {
   const account = accounts.update(req.params.id, req.body || {});

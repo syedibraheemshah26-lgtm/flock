@@ -25,6 +25,36 @@ import { BUILTIN_STYLES, STYLE_SKILLS, styleById } from './studio';
 export const FLOCK_HOME = process.env.FLOCK_HOME || path.join(os.homedir(), '.flock');
 export const VAULT = process.env.FLOCK_VAULT || path.join(process.cwd(), 'vault');
 
+// Sculta: a small pure-Rust 3D modeler made for agents. It runs with no
+// install through npx, so the agent can model and render 3D parts on demand.
+const SCULTA_SKILL = `# Sculta 3D
+
+Sculta builds watertight 3D parts from a short pipe language and exports them.
+It needs no install: call it with npx. Full skill: https://github.com/wrong-nebula/sculta/blob/main/SKILL.md
+
+## Commands
+
+    npx -y sculta-3d spec                     # the language reference, about 485 tokens
+    npx -y sculta-3d spec --topic deform      # topics: deform, curves, uv, remesh, scene
+    npx -y sculta-3d eval --strict --critique --scene --out scene.glb --render preview.png --draw blueprint.svg < script.sculta
+    npx -y sculta-3d render --view quad --out preview.png script.sculta
+    npx -y sculta-3d inspect part.stl         # facts: planes, bores, wall thickness
+    npx -y sculta-3d lint --json script.sculta
+
+## Rules
+
+- Read \`spec\` once, then write the whole part in one or two scripts. Do not step one primitive per turn.
+- Always pass \`--scene\` when the model has more than one part, or the export keeps only the last part.
+- Name parts and reuse them. Prefix a helper that is not part of the model with \`_\`.
+- Export next to the work: .glb for models, .step for CAD, .3mf or .stl for print, .png for a look, .svg for a blueprint.
+- \`--strict\` rolls back a shape that is not watertight. Read the message and fix the script, do not loosen the flag.
+- State the unit once with \`units("mm")\` when the sizes are in millimetres.
+
+## MCP server (optional)
+
+    { "mcpServers": { "sculta": { "command": "npx", "args": ["-y", "-p", "sculta-3d", "sculta-mcp"] } } }
+`;
+
 const uid = (p: string) => `${p}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
 export const newId = uid;
 export const now = () => Date.now();
@@ -250,6 +280,7 @@ export class Vault {
     const skills: [string, string][] = [
       ['animation-direction', '# Animation direction\n\n- One idea per shot. Say the idea in the first 0.5 s.\n- Motion has a reason: show cause, then effect.\n- 2 to 4 moving parts. More looks busy, not better.\n- Ease out on entry, ease in on exit. Never linear on both ends.\n- Keep the first and last frame calm, so the loop does not jump.\n- Text stays on screen at least 1.5 s.\n'],
       ['motion-rules', '# Motion rules\n\n- Timing: 120 ms snap, 300 ms move, 600 ms slow reveal.\n- Stagger repeated elements by 60 to 90 ms.\n- Scale between 0.92 and 1.08. Bigger changes belong in the story, not in the easing.\n- Use transform and opacity only. They stay smooth.\n- Hold the last frame before the loop restarts.\n'],
+      ['sculta-3d', SCULTA_SKILL],
       ['video-export', '# Video export\n\n- Stage is 1920x1080. Keep the important content inside 90% of the frame.\n- Shots loop, so a recording of 6 to 12 seconds is enough.\n- No external assets: the file has to record and play from the shot alone.\n- Prefer CSS and canvas. Avoid heavy filters; they drop frames while recording.\n- Cloud render seeks the page frame by frame. A canvas shot can define window.__flockSeek(ms) to draw the frame for a time.\n- Do not start a video or an audio file. There is no sound in a cloud render.\n'],
     ];
     for (const [name, body] of skills) {
@@ -293,9 +324,9 @@ export class Vault {
       engines: detectEngines(),
       styles: [...BUILTIN_STYLES, ...this.customStyles],
       shots: this.shots.slice().sort((a, b) => b.updatedAt - a.updatedAt),
-      runner: (process.env.FLOCK_RUNNER === 'demo' || (!engineFound('claude') && !engineFound('codex') && !engineFound('opencode')
+      runner: (process.env.FLOCK_RUNNER === 'demo' || (!engineFound('claude') && !engineFound('codex') && !engineFound('opencode') && !engineFound('deepseek')
         ? 'demo'
-        : engineFound('claude') ? 'claude' : engineFound('codex') ? 'codex' : 'opencode')) as AppState['runner'],
+        : engineFound('claude') ? 'claude' : engineFound('codex') ? 'codex' : engineFound('opencode') ? 'opencode' : 'deepseek')) as AppState['runner'],
       version: '0.2.0',
     };
   }

@@ -7,12 +7,16 @@ export type AccountState = 'ready' | 'cooling' | 'exhausted' | 'needs_login' | '
 export type ProviderKind = 'openai';
 
 /** A headless coding agent Flock can drive. */
-export type CliEngineId = 'claude' | 'codex' | 'opencode';
+export type CliEngineId = 'claude' | 'codex' | 'opencode' | 'deepseek';
 /** Every way a chat can run. */
 export type EngineId = CliEngineId | 'openai' | 'demo';
 
 export interface EngineInfo {
   id: CliEngineId;
+  /** The npm packages the Install button adds to the app folder. */
+  packages?: string[];
+  /** A short warning shown next to the Install button. */
+  note?: string;
   label: string;
   command: string;
   found: boolean;
@@ -251,7 +255,7 @@ export interface AppState {
   shots: StudioShot[];
   /** True when a GitHub token sits in the vault, so cloud renders can run. */
   hasGithubToken: boolean;
-  runner: 'claude' | 'demo' | 'codex' | 'opencode';
+  runner: 'claude' | 'demo' | 'codex' | 'opencode' | 'deepseek';
   version: string;
 }
 

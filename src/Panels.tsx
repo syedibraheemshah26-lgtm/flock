@@ -62,6 +62,7 @@ function EnginesTab() {
   const ui = useUi();
   const { state } = ui;
   const [message, setMessage] = useState('');
+  const [installing, setInstalling] = useState('');
 
   const addAccount = async (engine: string) => {
     const account = await api.post<Account>('/api/accounts', { engine });
@@ -91,6 +92,29 @@ function EnginesTab() {
             {e.found ? null : (
               <div className="hint">
                 Install it once: <code>{e.install}</code>
+                {e.note ? <div className="hint">{e.note}</div> : null}
+                <div className="row" style={{ paddingTop: 6 }}>
+                  <button
+                    className="btn tiny primary"
+                    disabled={installing === e.id}
+                    onClick={async () => {
+                      setInstalling(e.id);
+                      setMessage(`Installing ${e.label}… This can take a minute.`);
+                      try {
+                        const res = await api.post<{ ok: boolean; text: string }>(`/api/engines/${e.id}/install`);
+                        setMessage(res.text);
+                        ui.refresh();
+                      } catch (err) {
+                        setMessage(String(err));
+                      } finally {
+                        setInstalling('');
+                      }
+                    }}
+                  >
+                    {installing === e.id ? 'Installing…' : `Install ${e.label}`}
+                  </button>
+                  <span className="hint">Adds it to this app's folder, so no server setup is needed.</span>
+                </div>
               </div>
             )}
             <div className="hint">Sign in by hand: <code>{e.login}</code></div>
