@@ -18,11 +18,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - name: Accept the Android licences
-        run: yes | sdkmanager --licenses > /dev/null || true
-      - name: Install the Android platform
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null
+      # The runner image already holds the Android tools. Point Gradle at them
+      # instead of using the setup action, which trips over a missing 'tools' package.
+      - name: Point Gradle at the Android tools
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "Android SDK: $SDK"
+          echo "sdk.dir=$SDK" > android-app/local.properties
+          SM=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager | head -1)
+          yes | "$SM" --licenses > /dev/null || true
+          "$SM" "platforms;android-34" "build-tools;34.0.0" 'platform-tools' > /dev/null
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
