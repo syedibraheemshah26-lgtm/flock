@@ -61,6 +61,10 @@ export interface Provider {
   kind: ProviderKind;
   baseUrl: string;
   model: string;
+  /** The shape of the endpoint. Anthropic-style URLs suit Claude Code. */
+  wire: 'openai' | 'anthropic';
+  /** Set false when the endpoint cannot read images. */
+  vision: boolean;
   hasKey: boolean;
   createdAt: number;
 }

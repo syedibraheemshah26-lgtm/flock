@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { CliEngineId, EngineInfo, PermissionMode } from '../shared/types';
+import { providerModel, type TurnProvider, writeCodexProvider, writeDeepseekProvider, writeOpencodeProvider } from './brain';
 
 // Agents Flock can drive. Each one is a normal CLI that runs a whole turn from
 // one prompt, so the same account stack, undo and failover work for all of them.
@@ -16,6 +17,8 @@ export interface TurnArgs {
   permission: PermissionMode;
   /** The account folder: some engines keep their own settings here. */
   configDir: string;
+  /** A custom OpenAI-compatible endpoint as the brain, when one is chosen. */
+  provider?: TurnProvider | null;
 }
 
 export interface CliEngine {
@@ -29,7 +32,7 @@ export interface CliEngine {
   /** Environment for a turn or a sign-in. */
   env: (configDir: string, token: string | null) => NodeJS.ProcessEnv;
   /** The command line, plus the text to write to stdin (empty for an argument). */
-  args: (o: TurnArgs) => { args: string[]; stdin: string };
+  args: (o: TurnArgs) => { args: string[]; stdin: string; env?: NodeJS.ProcessEnv };
   loginArgs: string[];
   testArgs: () => string[];
   /** Shown in the app: how to sign in by hand. */
@@ -91,8 +94,10 @@ export const ENGINES: Record<CliEngineId, CliEngine> = {
       delete env.CLAUDECODE;
       return env;
     },
-    args: ({ prompt, model, permission }) => {
-      const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', model || 'sonnet'];
+    args: ({ prompt, model, permission, provider }) => {
+      // A custom endpoint arrives through the environment, not through flags.
+      const chosen = provider ? providerModel('claude', provider) : model || 'sonnet';
+      const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', chosen];
       if (permission === 'bypass') args.push('--dangerously-skip-permissions');
       else args.push('--permission-mode', permission === 'default' ? 'default' : permission);
       return { args, stdin: prompt };
@@ -118,13 +123,15 @@ export const ENGINES: Record<CliEngineId, CliEngine> = {
       if (token) env.CODEX_API_KEY = token;
       return env;
     },
-    args: ({ prompt, model, workdir, permission }) => {
+    args: ({ prompt, model, workdir, permission, provider, configDir }) => {
       const args = ['exec', '--json', '--skip-git-repo-check', '-C', workdir];
       const sandbox = permission === 'plan' || permission === 'default' ? 'read-only'
         : permission === 'acceptEdits' ? 'workspace-write' : 'danger-full-access';
       args.push('--sandbox', sandbox);
-      if (model) args.push('-m', model);
+      const chosen = provider ? providerModel('codex', provider) : model;
+      if (chosen) args.push('-m', chosen);
       args.push(prompt);
+      if (provider) writeCodexProvider(configDir, provider);
       return { args, stdin: '' };
     },
     loginArgs: ['login'],
@@ -150,10 +157,12 @@ export const ENGINES: Record<CliEngineId, CliEngine> = {
       XDG_CACHE_HOME: path.join(configDir, 'cache'),
       XDG_STATE_HOME: path.join(configDir, 'state'),
     }),
-    args: ({ prompt, model }) => {
+    args: ({ prompt, model, provider, configDir }) => {
       const args = ['run', '--standalone'];
-      if (model && model.includes('/')) args.push('--model', model);
+      const chosen = provider ? providerModel('opencode', provider) : model;
+      if (chosen) args.push('--model', chosen);
       args.push(prompt);
+      if (provider) writeOpencodeProvider(path.join(configDir, 'config'), provider);
       return { args, stdin: '' };
     },
     loginArgs: ['auth', 'login'],
@@ -179,11 +188,11 @@ export const ENGINES: Record<CliEngineId, CliEngine> = {
       if (token) env.DEEPSEEK_API_KEY = token;
       return env;
     },
-    args: ({ prompt, model, permission, configDir }) => {
+    args: ({ prompt, model, permission, configDir, provider }) => {
       // --patch must follow the profile name, and the harness reads options in
-      // order, so the model overlay goes first.
+      // order, so the overlay goes first.
       const args = ['headless'];
-      const patch = modelPatch(configDir, model);
+      const patch = provider ? writeDeepseekProvider(configDir, provider) : modelPatch(configDir, model);
       if (patch) args.push('--patch', patch);
       // Headless asks before it writes, so a turn would wait forever. "never" ends that.
       args.push('--approval-policy', 'never');

@@ -237,7 +237,7 @@ export function ChatPanel({ chatId, full = false }: { chatId: string; full?: boo
             <span className="badge accent" title="Which engine runs this chat">{ENGINE_LABEL[chat.engine]}</span>
           ) : null}
           {chat.providerId ? (
-            <span className="badge accent" title="Runs a custom OpenAI-compatible model">{providerName(chat, ui.state.providers)}</span>
+            <span className="badge accent" title="This engine talks to your own endpoint">{`${ENGINE_LABEL[chat.engine || 'claude']}`} + {providerName(chat, ui.state.providers)}</span>
           ) : chat.engine === 'demo' ? null : (
             <>
               <button className="pill" onClick={() => setPopover(popover === 'account' ? null : 'account')} title="Which Claude account runs this chat">
@@ -307,8 +307,8 @@ export function ChatPanel({ chatId, full = false }: { chatId: string; full?: boo
                 return (
                   <button
                     key={id}
-                    className={`menu-item${chat.engine === id ? ' hl' : ''}`}
-                    onClick={() => { void patch({ engine: id }); setPopover(null); }}
+                    className={`menu-item${chat.engine === id && !chat.providerId ? ' hl' : ''}`}
+                    onClick={() => { void patch({ engine: id, providerId: null, agent: 'claude' }); setPopover(null); }}
                   >
                     {ENGINE_LABEL[id]}
                     <span className="sub">
@@ -334,14 +334,15 @@ export function ChatPanel({ chatId, full = false }: { chatId: string; full?: boo
               {ui.state.providers.length === 0 ? (
                 <button className="menu-item" onClick={() => { ui.openPanel('providers'); setPopover(null); }}>Add an OpenAI-compatible model…</button>
               ) : null}
+              <div className="hint" style={{ padding: '4px 8px' }}>On the engine picked above, or on its own:</div>
               {ui.state.providers.map((p) => (
                 <button
                   key={p.id}
                   className={`menu-item${chat.providerId === p.id ? ' hl' : ''}`}
-                  onClick={() => { void patch({ providerId: p.id, agent: 'openai' }); setPopover(null); }}
+                  onClick={() => { void patch({ providerId: p.id, agent: chat.engine === 'openai' ? 'openai' : 'claude', engine: chat.engine === 'openai' ? 'claude' : chat.engine }); setPopover(null); }}
                 >
                   {p.name}
-                  <span className="sub">{p.model}</span>
+                  <span className="sub">{p.model} · {p.vision ? 'images ok' : 'text only'}</span>
                 </button>
               ))}
               <button className="menu-item" onClick={() => { ui.openPanel('providers'); setPopover(null); }}>Manage models…</button>
@@ -458,7 +459,7 @@ export function ChatPanel({ chatId, full = false }: { chatId: string; full?: boo
 
           <div className="composer-row">
             <button className={`pill${popover === 'model' ? ' on' : ''}`} onClick={() => setPopover(popover === 'model' ? null : 'model')}>
-              {chat.providerId ? providerName(chat, ui.state.providers) : `${ENGINE_LABEL[chat.engine || 'claude']} · ${chat.model || 'default'}`} ▾
+              {chat.providerId ? `${ENGINE_LABEL[chat.engine || 'claude']} · ${providerName(chat, ui.state.providers)}` : `${ENGINE_LABEL[chat.engine || 'claude']} · ${chat.model || 'default'}`} ▾
             </button>
 
             <button className="pill" title="Send later" onClick={() => setPopover(popover === 'schedule' ? null : 'schedule')}>⏰</button>

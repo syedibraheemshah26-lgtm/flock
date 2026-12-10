@@ -302,12 +302,14 @@ function ProvidersPanel() {
   const [baseUrl, setBaseUrl] = useState('');
   const [model, setModel] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [wire, setWire] = useState<'openai' | 'anthropic'>('openai');
+  const [vision, setVision] = useState(true);
   const [message, setMessage] = useState('');
 
   const add = async () => {
     try {
-      await api.post('/api/providers', { name, baseUrl, model, apiKey: apiKey || undefined });
-      setName(''); setBaseUrl(''); setModel(''); setApiKey('');
+      await api.post('/api/providers', { name, baseUrl, model, apiKey: apiKey || undefined, wire, vision });
+      setName(''); setBaseUrl(''); setModel(''); setApiKey(''); setWire('openai'); setVision(true);
       ui.refresh();
       setMessage('Model added. Pick it in any chat’s model menu.');
     } catch (err) {
@@ -318,9 +320,11 @@ function ProvidersPanel() {
   return (
     <>
       <div className="hint">
-        Any endpoint that speaks the OpenAI chat-completions API works here: OpenRouter, Groq, Together,
-        LM Studio, Ollama (<code>http://localhost:11434/v1</code>), vLLM or your own gateway. The model gets
-        five tools (list, read, write, edit, run a command) that work in the project folder.
+        Any endpoint with your own address and key works here: OpenRouter, Groq, Together,
+        LM Studio, Ollama (<code>http://localhost:11434/v1</code>), vLLM or your own pooled gateway.
+        You can run it two ways. Pick the model on its own in a chat, and Flock drives it directly with
+        five tools (list, read, write, edit, run a command). Or pick an engine first, then pick this model:
+        the engine keeps its own tools and talks to your endpoint.
       </div>
 
       {ui.state.providers.map((p) => (
@@ -329,6 +333,8 @@ function ProvidersPanel() {
             <b>{p.name}</b>
             <span className="badge">{p.model}</span>
             <span className={`badge ${p.hasKey ? 'ok' : 'warn'}`}>{p.hasKey ? 'key saved' : 'no key'}</span>
+            <span className="badge">{p.wire === 'anthropic' ? 'Anthropic shape' : 'OpenAI shape'}</span>
+            {p.vision ? null : <span className="badge">text only</span>}
             <div style={{ flex: 1 }} />
             <button className="btn tiny" onClick={async () => {
               const res = await api.post<{ ok: boolean; text: string }>(`/api/providers/${p.id}/test`);
@@ -349,6 +355,22 @@ function ProvidersPanel() {
           <div className="field"><label>Model id</label><input value={model} onChange={(e) => setModel(e.target.value)} placeholder="meta-llama/llama-3.3-70b-instruct" /></div>
         </div>
         <div className="field"><label>Base URL</label><input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" /></div>
+        <div className="grid2">
+          <div className="field">
+            <label>Endpoint shape</label>
+            <select value={wire} onChange={(e) => setWire(e.target.value as 'openai' | 'anthropic')}>
+              <option value="openai">OpenAI shape (most gateways)</option>
+              <option value="anthropic">Anthropic shape (suits Claude Code)</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>Images</label>
+            <select value={vision ? 'yes' : 'no'} onChange={(e) => setVision(e.target.value === 'yes')}>
+              <option value="yes">Can read images</option>
+              <option value="no">Text only</option>
+            </select>
+          </div>
+        </div>
         <div className="field"><label>API key (stored in ~/.flock, never in the vault)</label><input value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" placeholder="sk-…  (leave empty for a local model)" /></div>
         <div className="row">
           <button className="btn primary" disabled={!name.trim() || !baseUrl.trim() || !model.trim()} onClick={() => void add()}>Add model</button>

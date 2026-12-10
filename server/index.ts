@@ -300,8 +300,10 @@ app.patch('/api/chats/:id', (req, res) => {
   }
   if (body.engine !== undefined) {
     chat.agent = chat.engine === 'openai' ? 'openai' : 'claude';
-    if (chat.engine !== 'openai') chat.providerId = null;
+    // A custom provider stays on a CLI engine: it becomes that engine's brain.
+    // Picking "Custom model" itself means the provider drives the chat directly.
     if (chat.engine === 'openai') chat.providerId = chat.providerId || vault.providers[0]?.id || null;
+    if (chat.engine === 'demo') chat.providerId = null;
     const want = chat.engine === 'codex' ? 'gpt-5-codex' : chat.engine === 'opencode' ? '' : chat.engine === 'claude' ? 'sonnet' : chat.model;
     if (chat.engine === 'codex' || chat.engine === 'opencode' || chat.engine === 'claude') chat.model = want;
   }
@@ -587,7 +589,8 @@ app.post('/api/providers', (req, res) => {
   const baseUrl = String(req.body?.baseUrl || '').trim();
   const model = String(req.body?.model || '').trim();
   if (!name || !baseUrl || !model) return res.status(400).json({ error: 'A name, a base URL and a model are needed.' });
-  const provider = { id: newId('prov'), name, kind: 'openai' as const, baseUrl, model, hasKey: false, createdAt: now() };
+  const wire = String(req.body?.wire || '').trim() === 'anthropic' ? 'anthropic' as const : 'openai' as const;
+  const provider = { id: newId('prov'), name, kind: 'openai' as const, baseUrl, model, wire, vision: req.body?.vision !== false, hasKey: false, createdAt: now() };
   vault.providers.push(provider);
   vault.saveProviders();
   if (req.body?.apiKey) setProviderKey(provider.id, String(req.body.apiKey));
@@ -601,6 +604,8 @@ app.patch('/api/providers/:id', (req, res) => {
   if (typeof req.body?.name === 'string') provider.name = req.body.name;
   if (typeof req.body?.baseUrl === 'string') provider.baseUrl = req.body.baseUrl;
   if (typeof req.body?.model === 'string') provider.model = req.body.model;
+  if (req.body?.wire === 'openai' || req.body?.wire === 'anthropic') provider.wire = req.body.wire;
+  if (typeof req.body?.vision === 'boolean') provider.vision = req.body.vision;
   if (typeof req.body?.apiKey === 'string' && req.body.apiKey) setProviderKey(provider.id, req.body.apiKey);
   vault.saveProviders();
   res.json(provider);

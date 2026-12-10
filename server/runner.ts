@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Account, Chat, ChatMessage, ServerEvent, Step, Usage } from '../shared/types';
 import { parseLimit, type AccountStack } from './accounts';
+import { providerEnv, toTurnProvider, type TurnProvider } from './brain';
 import { conductorBrief, parseActions, runActions } from './conductor';
 import { digestChat, runDemoTurn, truncate } from './demo';
 import { restore, snapshot } from './git';
@@ -79,6 +80,18 @@ function textOf(content: unknown): string {
 }
 
 export class Runner {
+  /**
+   * The custom provider that powers this chat, when one is chosen. A provider on
+   * a CLI engine makes that CLI talk to your own endpoint.
+   */
+  private providerFor(chat: Chat): TurnProvider | null {
+    if (!chat.providerId) return null;
+    if (!chat.engine || chat.engine === 'openai' || chat.engine === 'demo') return null;
+    const provider = this.vault.providers.find((p) => p.id === chat.providerId);
+    if (!provider) return null;
+    return toTurnProvider(provider);
+  }
+
   private runs = new Map<string, TurnRun>();
   private streams = new Map<string, { message: ChatMessage; timer: NodeJS.Timeout | null }>();
 
@@ -206,7 +219,12 @@ export class Runner {
       enabled: true, state: 'ready', resetAt: null, lastUsedAt: null, lastError: null,
       turns: 0, inputTokens: 0, outputTokens: 0, configDir: '', hasToken: false,
     };
-    const candidates: Account[] = forceDemo ? [demoCandidate] : this.accounts.candidates(chat, cliEngine);
+    // A custom provider is the brain. The CLI still runs, so it needs a home
+    // folder; give it a throwaway account when the user has none ready.
+    const brain = this.providerFor(chat);
+    const brainCandidate: Account = brain ? { ...demoCandidate, id: 'provider', label: brain.name, engine: cliEngine, configDir: path.join(this.vault.root, 'provider-homes', cliEngine) } : demoCandidate;
+    const stack = forceDemo ? [] : this.accounts.candidates(chat, cliEngine);
+    const candidates: Account[] = forceDemo ? [demoCandidate] : stack.length ? stack : brain ? [brainCandidate] : stack;
     if (candidates.length === 0) {
       const why = this.accounts.diagnose(chat, cliEngine);
       const msg: ChatMessage = { id: newId('msg'), role: 'system', text: why, at: now(), status: 'error' };
@@ -545,13 +563,14 @@ export class Runner {
     }
 
     return new Promise((resolve) => {
-      const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', chat.model];
-      if (chat.permission === 'bypass') args.push('--dangerously-skip-permissions');
-      else args.push('--permission-mode', chat.permission === 'default' ? 'default' : chat.permission);
+      // A custom provider on Claude Code arrives through the environment.
+      const provider = this.providerFor(chat);
+      const built = def.args({ prompt, model: chat.model, workdir, permission: chat.permission, configDir: account.configDir, provider });
+      const args = built.args;
       if (freshSession) args.push('--session-id', chat.sessionId);
       else args.push('--resume', chat.sessionId);
-
-      const env = this.accounts.env(account as never);
+      const env = { ...(provider ? providerEnv(def.id, provider, providerKey(provider.id)) : {}), ...this.accounts.env(account as never), ...(built.env || {}) };
+      if (provider) Object.assign(env, providerEnv(def.id, provider, providerKey(provider.id)));
       const child = spawn(cliEngine === 'claude' ? engineBin('claude') : claudeBin(), args, { cwd: workdir, env });
       const run: TurnRun = { child, stopped: false };
       this.runs.set(chat.id, run);
@@ -719,8 +738,20 @@ export class Runner {
     return new Promise((resolve) => {
       const hadTurns = this.countDoneTurns(chat) > 0;
       const body = hadTurns ? `${digestChat(chat)}\n\n---\n\n${prompt}` : prompt;
-      const built = def.args({ prompt: body, model: chat.model, workdir, permission: chat.permission, configDir: account.configDir });
-      const child = spawn(engineBin(def.id), built.args, { cwd: workdir, env: this.accounts.env(account as never) });
+      // A custom provider can be the brain of this CLI engine.
+      const provider = this.providerFor(chat);
+      const built = def.args({
+        prompt: body,
+        model: chat.model,
+        workdir,
+        permission: chat.permission,
+        configDir: account.configDir,
+        provider,
+      });
+      const env = provider
+        ? { ...this.accounts.env(account as never), ...providerEnv(def.id, provider, providerKey(provider.id)) }
+        : this.accounts.env(account as never);
+      const child = spawn(engineBin(def.id), built.args, { cwd: workdir, env: { ...env, ...(built.env || {}) } });
       const run: TurnRun = { child, stopped: false };
       this.runs.set(chat.id, run);
 

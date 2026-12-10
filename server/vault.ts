@@ -180,7 +180,8 @@ export class Vault {
 
     this.settings = { ...DEFAULT_SETTINGS, ...readJson(path.join(this.root, 'settings.json'), {}) };
     this.accounts = readJson<Account[]>(path.join(this.root, 'accounts.json'), []);
-    this.providers = readJson<Provider[]>(path.join(this.root, 'providers.json'), []);
+    // Providers saved before `wire` and `vision` existed get safe defaults.
+    this.providers = readJson<Provider[]>(path.join(this.root, 'providers.json'), []).map((p) => ({ ...p, wire: p.wire === 'anthropic' ? 'anthropic' : 'openai', vision: p.vision !== false }));
     this.focuses = readJson<FocusView[]>(path.join(this.root, 'focuses.json'), []);
     this.stats = readJson<StatsDay[]>(path.join(this.root, 'stats.json'), []);
     this.customStyles = readJson<StudioStyle[]>(this.stylesFile(), []).filter((s) => s && s.id && s.name);
