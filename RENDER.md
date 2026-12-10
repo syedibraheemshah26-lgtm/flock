@@ -35,8 +35,7 @@ tokens → Fine-grained tokens → Generate new token**.
   **Workflows: Read and write**.
 - The `Workflows` right matters: without it GitHub refuses to start a workflow.
 
-The token is stored on the server, in `vault/settings.json`. It never goes to
-the browser: `/api/state` sends an empty token and a `hasGithubToken` flag.
+The token is stored on the server, in `vault/settings.json`. It never goes to the browser: `/api/state` sends an empty token and a `hasGithubToken` flag. On a host you can instead set the environment variable `FLOCK_GITHUB_TOKEN`, and then you do not have to paste the token in the studio at all.
 Keep `vault/` out of git — the shipped `.gitignore` already does.
 
 Public repositories render on GitHub's free minutes. Private repositories use

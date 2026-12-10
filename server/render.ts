@@ -33,7 +33,8 @@ export function renderConfig(vault: Vault): RenderConfig {
     .replace(/\.git$/, '')
     .replace(/\/$/, '');
   const branch = String(s.githubBranch || 'main').trim() || 'main';
-  const token = String(s.githubToken || '').trim();
+  // A host can give the token as an environment variable instead of typing it.
+  const token = String(s.githubToken || process.env.FLOCK_GITHUB_TOKEN || '').trim();
   const fps = clamp(Number(s.renderFps), 12, 60, 30);
   const seconds = clamp(Number(s.renderSeconds), 2, 30, 8);
   const [width, height] = String(s.renderSize || '1920x1080').split('x').map((v) => Number(v));
@@ -63,7 +64,7 @@ interface GhInit {
   body?: unknown;
 }
 
-async function gh<T>(cfg: RenderConfig, route: string, init: GhInit = {}): Promise<T> {
+async function gh<T>(cfg: RenderConfig, route: string, init: GhInit = {}, attempt = 0): Promise<T> {
   const res = await fetch(`${API}${route}`, {
     method: init.method || 'GET',
     headers: {
@@ -78,6 +79,11 @@ async function gh<T>(cfg: RenderConfig, route: string, init: GhInit = {}): Promi
   const text = await res.text();
   const data = text ? JSON.parse(text) : {};
   if (!res.ok) {
+    // GitHub answers 500 or 502 now and then on a write. Try again before giving up.
+    if ((res.status >= 500 || res.status === 429) && attempt < 3) {
+      await new Promise((resolve) => setTimeout(resolve, 1500 * (attempt + 1)));
+      return gh<T>(cfg, route, init, attempt + 1);
+    }
     const message = (data as { message?: string }).message || `GitHub said ${res.status}`;
     throw new Error(humanGitHubError(message, res.status));
   }
@@ -91,24 +97,34 @@ function humanGitHubError(message: string, status: number): string {
   return `GitHub: ${message}`;
 }
 
-/** Write a text file into the repository, replacing it when it is there. */
+/**
+ * Write a text file into the repository, replacing it when it is there.
+ *
+ * This uses the git data API (blob, tree, commit, ref) and not the contents API.
+ * GitHub answers the contents API with a 500 error for some accounts, and the
+ * git data API does the same job through a longer road that always answers.
+ */
 async function putFile(cfg: RenderConfig, filePath: string, body: string, message: string): Promise<void> {
-  let sha: string | undefined;
-  try {
-    const found = await gh<{ sha?: string }>(cfg, `/repos/${cfg.repo}/contents/${filePath}?ref=${encodeURIComponent(cfg.branch)}`);
-    sha = found.sha;
-  } catch {
-    // A missing file is the normal case on the first render.
-  }
-  await gh(cfg, `/repos/${cfg.repo}/contents/${filePath}`, {
-    method: 'PUT',
+  const read = `/repos/${cfg.repo}/git/ref/heads/${encodeURIComponent(cfg.branch)}`;
+  const write = `/repos/${cfg.repo}/git/refs/heads/${encodeURIComponent(cfg.branch)}`;
+  const head = await gh<{ object: { sha: string } }>(cfg, read);
+  const parent = await gh<{ tree: { sha: string } }>(cfg, `/repos/${cfg.repo}/git/commits/${head.object.sha}`);
+  const blob = await gh<{ sha: string }>(cfg, `/repos/${cfg.repo}/git/blobs`, {
+    method: 'POST',
+    body: { content: body, encoding: 'utf-8' },
+  });
+  const tree = await gh<{ sha: string }>(cfg, `/repos/${cfg.repo}/git/trees`, {
+    method: 'POST',
     body: {
-      message,
-      content: Buffer.from(body, 'utf8').toString('base64'),
-      branch: cfg.branch,
-      ...(sha ? { sha } : {}),
+      base_tree: parent.tree.sha,
+      tree: [{ path: filePath, mode: '100644', type: 'blob', sha: blob.sha }],
     },
   });
+  const commit = await gh<{ sha: string }>(cfg, `/repos/${cfg.repo}/git/commits`, {
+    method: 'POST',
+    body: { message, tree: tree.sha, parents: [head.object.sha] },
+  });
+  await gh(cfg, write, { method: 'PATCH', body: { sha: commit.sha } });
 }
 
 interface Run {
@@ -223,11 +239,12 @@ async function runCloud(vault: Vault, shotId: string, cfg: RenderConfig, emit: (
   const dir = path.join(vault.root, 'renders');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${shotId}.mp4`), bytes);
+  const size = bytes.length < 1_048_576 ? `${Math.round(bytes.length / 1024)} KB` : `${(bytes.length / 1_048_576).toFixed(1)} MB`;
   finish(
     vault,
     shotId,
     'done',
-    `Ready: ${(bytes.length / 1_048_576).toFixed(1)} MB. The MP4 is in your vault and in the repository under ${outPath}.`,
+    `Ready (${size}). The MP4 is in your vault and in the repository under ${outPath}.`,
     emit,
     `renders/${shotId}.mp4`,
   );
