@@ -1,7 +1,8 @@
 name: Build desktop app
 
-# Push a tag such as v0.1.0 to get installers on the Releases page:
-#   git tag v0.1.0 && git push origin v0.1.0
+# Installers for Windows, Linux and macOS. Start it by hand from the Actions
+# tab, or push a tag such as v0.2.0. The files land on the `desktop-app`
+# Release, where the landing page's Desktop button can point at them.
 on:
   workflow_dispatch:
   push:
@@ -27,11 +28,41 @@ jobs:
         env:
           # Unsign, but build. Signing is set up later with your own keys.
           CSC_IDENTITY_AUTO_DISCOVERY: false
+      - name: Name the files the landing page looks for
+        shell: bash
+        run: |
+          set -e
+          for f in release/*.AppImage; do [ -f "$f" ] && mv "$f" release/Flock-desktop.AppImage; done
+          for f in release/*.exe; do [ -f "$f" ] && case "$f" in *.blockmap) ;; *) mv "$f" release/Flock-desktop-Setup.exe ;; esac; done
+          for f in release/*.dmg; do [ -f "$f" ] && mv "$f" release/Flock-desktop-Mac.dmg; done
+          ls -la release || true
       - uses: actions/upload-artifact@v4
         with:
           name: flock-${{ matrix.os }}
           path: |
             release/*.AppImage
-            release/*.exe
+            release/Flock-desktop-Setup.exe
             release/*.dmg
             release/*.zip
+
+  release:
+    needs: build
+    if: always() && needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: flock-*
+          merge-multiple: true
+          path: downloads
+      - run: ls -la downloads
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-app
+          name: Flock desktop downloads
+          body: |
+            Installers for the Flock desktop app. Windows (.exe), Linux (.AppImage), macOS (.dmg).
+            These builds are unsigned, so your system may warn you the first time.
+          files: downloads/*

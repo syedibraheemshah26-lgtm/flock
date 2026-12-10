@@ -1,0 +1,63 @@
+name: Build phone APK
+
+# Needs Java and the Android tools, which no phone-less machine has. Run it
+# here, then take the APK from the run, or from the Release it makes.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Accept the Android licences
+        run: yes | sdkmanager --licenses > /dev/null || true
+      - name: Install the Android platform
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0" > /dev/null
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build the APK
+        working-directory: android-app
+        run: gradle assembleDebug
+      - name: Name it like the landing page expects
+        run: cp android-app/app/build/outputs/apk/debug/app-debug.apk Flock-phone.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flock-phone-apk
+          path: Flock-phone.apk
+
+  release:
+    needs: apk
+    if: always() && needs.apk.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: flock-*
+          merge-multiple: true
+          path: downloads
+      - name: Make the file name clear
+        run: |
+          cd downloads
+          for f in *.apk; do [ -f "$f" ] && mv "$f" Flock-phone.apk; done
+          ls -la
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: phone-app
+          name: Flock phone download
+          body: |
+            The Flock phone app (Android). It is a window onto the Flock server that
+            runs on your computer — open it, type that server's address, and work.
+          files: downloads/*

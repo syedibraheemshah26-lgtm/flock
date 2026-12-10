@@ -1,0 +1,5 @@
+// The phone app is a thin window onto your own Flock server. Flock itself runs
+// on your computer, so this project stays small: no AndroidX, no libraries.
+plugins {
+  id 'com.android.application' version '8.5.2' apply false
+}
