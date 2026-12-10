@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
       @Override
       public void onReceivedError(WebView v, WebResourceRequest req, WebResourceError err) {
         if (req == null || !req.isForMainFrame()) return;
-        String url = String(req.getUrl());
+        String url = req.getUrl().toString();
         if (url.startsWith("file:")) return; // local assets; do not reset
         Toast.makeText(MainActivity.this, "Could not reach Flock at that address.", Toast.LENGTH_LONG).show();
         prefs.edit().remove(KEY).putBoolean("useDesktop", false).apply();
