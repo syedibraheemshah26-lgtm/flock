@@ -128,6 +128,7 @@ export function App() {
   useEffect(() => {
     if (!state) return;
     document.documentElement.dataset.skin = state.settings.skin;
+    document.documentElement.dataset.motion = state.settings.reduceMotion ? 'off' : 'on';
     document.documentElement.dataset.ui = state.settings.uiTheme || 'midnight';
     document.documentElement.style.setProperty('--card-opacity-pct', String(Math.round(state.settings.cardOpacity * 100)));
   }, [state?.settings.skin, state?.settings.uiTheme, state?.settings.cardOpacity]);

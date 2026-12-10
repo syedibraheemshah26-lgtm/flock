@@ -163,10 +163,22 @@ export function ChatPanel({ chatId, full = false }: { chatId: string; full?: boo
     <div className="chat">
       <div className="chat-log" ref={logRef}>
         {chat.messages.length === 0 ? (
-          <div className="hint">
-            {chat.isConductor
-              ? 'This is the Flock assistant. Ask it to start an agent, list the agents or read one.'
-              : `Tell it what to build. It works in ${project?.folder || 'the project folder'}.`}
+          <div className="chat-empty">
+            <div className="chat-empty-icon">✦</div>
+            <h2>{chat.isConductor ? 'Your Flock assistant' : 'Ready when you are'}</h2>
+            <p>
+              {chat.isConductor
+                ? 'Ask it to start an agent, list the agents, or read one.'
+                : `It writes real files in ${project?.folder || 'the project folder'}, and you can undo any turn.`}
+            </p>
+            <div className="chat-suggest">
+              {(chat.isConductor
+                ? ['What are my agents doing?', 'Start an agent for the readme', 'List my projects']
+                : ['What is in this folder?', 'Add a short README for this project', 'Make a small landing page', 'Fix the first error you find']
+              ).map((s) => (
+                <button key={s} className="chip-suggest" onClick={() => { setText(s); inputRef.current?.focus(); }}>{s}</button>
+              ))}
+            </div>
           </div>
         ) : null}
         {chat.messages.map((message) => (

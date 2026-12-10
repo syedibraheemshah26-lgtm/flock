@@ -39,6 +39,7 @@ export function HomeView() {
     <div className="home">
       <header className="home-top">
         <div>
+          <div className="home-eyebrow"><span className="spark" />Your workspace</div>
           <h1>What do you want to do?</h1>
           <p>
             {engines.length
