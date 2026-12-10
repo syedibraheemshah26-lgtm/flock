@@ -1,7 +1,5 @@
 name: Build phone APK
 
-# Needs Java and the Android tools, which no phone-less machine has. Run it
-# here, then take the APK from the run, or from the Release it makes.
 on:
   workflow_dispatch:
   push:
@@ -14,71 +12,94 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: '20'
+
+      - name: Install npm deps
+        run: npm ci
+
       - name: Build the web app
+        run: npm run build
+
+      - name: Build the server bundle
+        run: npm run build:desktop
+
+      - name: Bundle server + UI into the APK assets
         run: |
-          npm ci
-          npm run build
-      - name: Bundle the web app into the APK
+          rm -rf android-app/app/src/main/assets/nodejs-project
+          mkdir -p android-app/app/src/main/assets/nodejs-project/dist
+          cp dist-server/server.cjs android-app/app/src/main/assets/nodejs-project/server.cjs
+          cp -r dist/* android-app/app/src/main/assets/nodejs-project/dist/
+          cat > android-app/app/src/main/assets/nodejs-project/main.js <<'EOF'
+const base = process.argv[2] || process.cwd();
+const nodeDir = base + '/nodejs-project';
+process.env.FLOCK_HOME = base + '/.flock';
+process.env.FLOCK_VAULT = base + '/vault';
+process.env.FLOCK_DIST = nodeDir + '/dist';
+process.env.NODE_ENV = 'production';
+require(nodeDir + '/server.cjs');
+EOF
+          printf '{\n  "name": "flock-phone",\n  "version": "0.1.0",\n  "main": "main.js"\n}\n' > android-app/app/src/main/assets/nodejs-project/package.json
+
+      - name: Download the Node.js mobile runtime
         run: |
-          rm -rf android-app/app/src/main/assets/www
-          mkdir -p android-app/app/src/main/assets/www
-          cp -r dist/* android-app/app/src/main/assets/www/
+          curl -sL -o /tmp/libnode.zip "https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v18.20.4/nodejs-mobile-v18.20.4-android.zip"
+          rm -rf /tmp/libnode && mkdir -p /tmp/libnode
+          cd /tmp/libnode && unzip -q /tmp/libnode.zip
+          mkdir -p android-app/app/src/main/jniLibs
+          for arch in arm64-v8a armeabi-v7a x86_64; do
+            mkdir -p "android-app/app/src/main/jniLibs/$arch"
+            cp "/tmp/libnode/bin/$arch/libnode.so" "android-app/app/src/main/jniLibs/$arch/"
+          done
+          rm -rf android-app/app/src/main/cpp/include
+          mkdir -p android-app/app/src/main/cpp/include
+          cp -r /tmp/libnode/include/* android-app/app/src/main/cpp/include/
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-      # The runner image already holds the Android tools. Point Gradle at them
-      # instead of using the setup action, which trips over a missing 'tools' package.
+
       - name: Point Gradle at the Android tools
         run: |
           SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
           echo "Android SDK: $SDK"
           echo "sdk.dir=$SDK" > android-app/local.properties
           SM=$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager | head -1)
-          yes | "$SM" --licenses > /dev/null || true
-          "$SM" "platforms;android-34" "build-tools;34.0.0" 'platform-tools' > /dev/null
+          yes | "$SM" --licenses > /dev/null 2>&1 || true
+          "$SM" "platforms;android-34" "build-tools;34.0.0" "platform-tools" "ndk;26.1.10909125" "cmake;3.22.1" > /dev/null
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
       - name: Build the APK
         working-directory: android-app
         run: gradle assembleDebug
+
       - name: Name it like the landing page expects
-        run: cp android-app/app/build/outputs/apk/debug/app-debug.apk Flock-phone.apk
+        run: cp android-app/app/build/outputs/apk/debug/app-debug.apk android-app/Flock-phone.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: flock-phone-apk
-          path: Flock-phone.apk
+          path: android-app/Flock-phone.apk
 
   release:
     needs: apk
-    if: always() && needs.apk.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:
-          pattern: flock-*
-          merge-multiple: true
-          path: downloads
-      - name: Make the file name clear
-        run: |
-          cd downloads
-          for f in *.apk; do
-            [ -f "$f" ] || continue
-            [ "$f" = "Flock-phone.apk" ] || mv -f "$f" Flock-phone.apk
-          done
-          ls -la
-          exit 0
-      - uses: softprops/action-gh-release@v2
+          name: flock-phone-apk
+          path: .
+      - name: Publish to the phone-app release
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: phone-app
-          name: Flock phone download
-          body: |
-            The Flock phone app (Android). It is a window onto the Flock server that
-            runs on your computer — open it, type that server's address, and work.
-          files: downloads/*
+          files: Flock-phone.apk
+          make_latest: false
