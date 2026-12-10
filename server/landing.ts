@@ -7,7 +7,7 @@ import { FLOCK_HOME } from './vault';
 // point at files you put in the `downloads` folder on the host, next to the
 // code. Until you put files there, they say "coming soon" instead of breaking.
 
-const HTML = (downloads: { desktop: string | null; android: string | null; apkName: string | null; exeName: string | null }) => `<!doctype html>
+const HTML = (downloads: { desktop: string | null; android: string | null; apkName: string | null; exeName: string | null; desktopUrl: string | null; androidUrl: string | null }) => `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -70,14 +70,18 @@ const HTML = (downloads: { desktop: string | null; android: string | null; apkNa
       <p>The full Flock. Open it, press <b>Install</b> for Claude Code, Codex, OpenCode or the DeepSeek Harness, add your accounts, and work. Everything stays on this machine.</p>
       ${downloads.desktop
         ? `<a class="btn primary" href="/downloads/${downloads.desktop}">⬇ Download for desktop</a>`
-        : `<a class="btn primary" aria-disabled="true">⬇ Desktop download — coming soon</a>`}
+        : downloads.desktopUrl
+          ? `<a class="btn primary" href="${downloads.desktopUrl}">⬇ Download for desktop</a>`
+          : `<a class="btn primary" aria-disabled="true">⬇ Desktop download — coming soon</a>`}
     </section>
     <section class="card">
       <h2>Phone app</h2>
       <p>Open the same Flock on your phone, pair it with your account below, and pick up where the desktop stopped. Android APK, or add the page to your home screen.</p>
       ${downloads.android
         ? `<a class="btn primary" href="/downloads/${downloads.android}">⬇ Download the APK</a>`
-        : `<a class="btn ghost" aria-disabled="true">⬇ APK — coming soon</a>`}
+        : downloads.androidUrl
+          ? `<a class="btn primary" href="${downloads.androidUrl}">⬇ Download the APK</a>`
+          : `<a class="btn ghost" aria-disabled="true">⬇ APK — coming soon</a>`}
     </section>
   </div>
 
@@ -175,10 +179,23 @@ export function mountLanding(app: Express): void {
   const downloadsDir = path.join(FLOCK_HOME, 'downloads');
   fs.mkdirSync(downloadsDir, { recursive: true });
 
+  const defaultDesktopUrl = 'https://github.com/syedibraheemshah26-lgtm/flock/releases/download/desktop-app/Flock-desktop-Setup.exe';
+  const defaultAndroidUrl = 'https://github.com/syedibraheemshah26-lgtm/flock/releases/download/phone-app/Flock-phone.apk';
+
+  const resolveUrl = (envName: string, fallback: string): string | null => {
+    const v = String(process.env[envName] || '').trim();
+    if (v) return v;
+    return fallback;
+  };
+
   app.get('/', (_req, res) => {
     const desktop = firstFile(downloadsDir, (n) => /desktop/i.test(n) && /\.(exe|dmg|appimage|zip|tar\.gz)$/i.test(n));
     const android = firstFile(downloadsDir, (n) => /\.apk$/i.test(n));
-    res.type('html').send(HTML({ desktop, android, apkName: android, exeName: desktop }));
+    res.type('html').send(HTML({
+      desktop, android, apkName: android, exeName: desktop,
+      desktopUrl: desktop ? null : resolveUrl('FLOCK_DESKTOP_URL', defaultDesktopUrl),
+      androidUrl: android ? null : resolveUrl('FLOCK_APK_URL', defaultAndroidUrl),
+    }));
   });
 
   app.get('/downloads/:name', (req, res, next) => {

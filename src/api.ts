@@ -5,6 +5,18 @@ try {
   token = new URLSearchParams(location.search).get('token') || '';
 } catch { /* ignore */ }
 
+// Where the Flock backend lives. Empty means "this page's own host" (the normal
+// desktop case). The phone app sets this to the cloud or to a desktop.
+function apiBase(): string {
+  try {
+    const g = (window as unknown as { __FLOCK_API_BASE__?: string }).__FLOCK_API_BASE__;
+    if (g) return String(g).replace(/\/+$/, '');
+    const ls = localStorage.getItem('flock_api_base');
+    if (ls) return ls.replace(/\/+$/, '');
+  } catch { /* ignore */ }
+  return '';
+}
+
 export function withToken(url: string): string {
   if (!token) return url;
   const sep = url.includes('?') ? '&' : '?';
@@ -12,7 +24,8 @@ export function withToken(url: string): string {
 }
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const res = await fetch(withToken(url), {
+  const base = apiBase();
+  const res = await fetch(withToken(base + url), {
     method,
     headers: body === undefined ? undefined : { 'content-type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -31,8 +44,13 @@ export const api = {
   del: <T>(url: string) => req<T>('DELETE', url),
   state: () => req<AppState>('GET', '/api/state'),
   socketUrl(): string {
-    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    return withToken(`${proto}://${location.host}/ws`);
+    const base = apiBase();
+    let host = location.host;
+    let proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    if (base) {
+      try { const u = new URL(base); host = u.host; proto = u.protocol === 'https:' ? 'wss' : 'ws'; } catch { /* ignore */ }
+    }
+    return withToken(`${proto}://${host}/ws`);
   },
 };
 

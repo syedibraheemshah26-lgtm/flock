@@ -172,6 +172,8 @@ export interface Project {
   folder: string;
   createdAt: number;
   defaultCanvasId: string | null;
+  /** The device that created this project. Empty means this device. */
+  originDeviceId?: string;
 }
 
 export interface Account {
@@ -238,6 +240,8 @@ export interface Settings {
   syncToken: string;
   /** Sync: the email this device signed in with. */
   syncEmail: string;
+  /** Sync: a stable id for this device, generated once. */
+  syncDeviceId: string;
   syncDeviceName: string;
   syncSince: number;
   syncLastAt: number;
@@ -271,6 +275,7 @@ export interface AppState {
   /** Sync is on when this device has signed in to the cloud. */
   syncPaired: boolean;
   syncEmail: string;
+  syncDeviceId: string;
   syncDeviceName: string;
   syncLastAt: number;
   runner: 'claude' | 'demo' | 'codex' | 'opencode' | 'deepseek';

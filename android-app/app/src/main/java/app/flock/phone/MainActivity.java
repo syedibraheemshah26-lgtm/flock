@@ -44,8 +44,12 @@ public class MainActivity extends Activity {
     prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
     web = buildWeb();
     setup = buildSetup();
+    // The phone app is its own app now: it signs into the cloud and shows your
+    // synced chats. A desktop server is only an optional add-on for the full UI.
+    boolean useDesktop = prefs.getBoolean("useDesktop", false);
     String server = prefs.getString(KEY, "");
-    if (server == null || server.isEmpty()) showSetup(""); else open(server);
+    if (useDesktop && server != null && !server.isEmpty()) open(server);
+    else openLocal();
   }
 
   // --- the window -------------------------------------------------------------
@@ -122,7 +126,7 @@ public class MainActivity extends Activity {
         Toast.makeText(this, "Type the address first.", Toast.LENGTH_SHORT).show();
         return;
       }
-      prefs.edit().putString(KEY, url).apply();
+      prefs.edit().putString(KEY, url).putBoolean("useDesktop", true).apply();
       open(url);
     });
     field.setOnEditorActionListener((v, action, ev) -> { open.performClick(); return true; });
@@ -154,6 +158,33 @@ public class MainActivity extends Activity {
     web.loadUrl(normalize(url));
   }
 
+  private void openLocal() {
+    showingWeb = true;
+    setContentView(web);
+    web.loadUrl("file:///android_asset/index.html");
+  }
+
+  @Override
+  public boolean onCreateOptionsMenu(android.view.Menu menu) {
+    menu.add(0, 1, 0, "Connect to a desktop server");
+    menu.add(0, 2, 0, "Use the cloud app");
+    return true;
+  }
+
+  @Override
+  public boolean onOptionsItemSelected(android.view.MenuItem item) {
+    if (item.getItemId() == 1) {
+      showSetup(prefs.getString(KEY, ""));
+      return true;
+    }
+    if (item.getItemId() == 2) {
+      prefs.edit().putBoolean("useDesktop", false).apply();
+      openLocal();
+      return true;
+    }
+    return super.onOptionsItemSelected(item);
+  }
+
   /** "192.168.1.5:3000" becomes "http://192.168.1.5:3000". */
   private static String normalize(String url) {
     String out = url.trim();
@@ -179,8 +210,10 @@ public class MainActivity extends Activity {
     }
     new AlertDialog.Builder(this)
         .setTitle("Flock")
-        .setItems(new String[] { "Change the server address", "Close" }, (dialog, which) -> {
-          if (which == 0) showSetup(prefs.getString(KEY, "")); else finish();
+        .setItems(new String[] { "Connect to a desktop server", "Use the cloud app", "Close" }, (dialog, which) -> {
+          if (which == 0) showSetup(prefs.getString(KEY, ""));
+          else if (which == 1) { prefs.edit().putBoolean("useDesktop", false).apply(); openLocal(); }
+          else finish();
         })
         .show();
   }

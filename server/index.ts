@@ -16,6 +16,7 @@ import { skillForStyle, studioPrompt } from './studio';
 import { renderConfig, startCloudRender } from './render';
 import { mountSync, syncOnce, syncSignIn, syncSignOut } from './sync';
 import { mountLanding } from './landing';
+import { mountRelay } from './relay';
 import { mountAuth } from './auth';
 
 // SERVER_PORT is what managed hosts (bot-hosting, Pterodactyl panels) assign.
@@ -98,7 +99,7 @@ app.get('/api/health', (_req, res) => {
 // only keeps your work in one place, so a chat started on one device opens on
 // the next. The full app runs on your own computer and phone.
 const IS_CLOUD = process.env.FLOCK_CLOUD === '1';
-if (IS_CLOUD) { mountAuth(app); mountSync(app); mountLanding(app); }
+if (IS_CLOUD) { mountAuth(app); mountSync(app); mountRelay(app); mountLanding(app); }
 
 // --- remote token -------------------------------------------------------------
 const tokenFile = path.join(FLOCK_HOME, 'remote-token');
@@ -867,6 +868,52 @@ setInterval(() => {
     .catch(() => { /* the next minute tries again */ })
     .finally(() => { syncBusy = false; });
 }, 60_000);
+
+// --- relay poller: run agent turns that a phone asked for ----------------------
+let relayBusy = false;
+setInterval(() => {
+  if (IS_CLOUD || relayBusy) return;
+  const s = vault.settings;
+  if (!s.syncUrl || !s.syncToken) return;
+  relayBusy = true;
+  void (async () => {
+    try {
+      const base = s.syncUrl.replace(/\/+$/, '');
+      const headers = { 'content-type': 'application/json', 'x-flock-device-token': s.syncToken };
+      const res = await fetch(`${base}/api/relay/pending`, { headers, signal: AbortSignal.timeout(15_000) });
+      const data = (await res.json().catch(() => ({}))) as { jobs?: { id: string; chatId: string; projectId: string; text: string }[] };
+      if (!res.ok) return;
+      for (const job of data.jobs || []) {
+        const claimRes = await fetch(`${base}/api/relay/claim`, { method: 'POST', headers, body: JSON.stringify({ jobId: job.id }), signal: AbortSignal.timeout(15_000) });
+        if (!claimRes.ok) continue;
+        let ok = false;
+        let text = '';
+        let error = '';
+        try {
+          let chat = vault.chat(job.chatId);
+          if (!chat) {
+            const r = await syncOnce(vault.root, { url: s.syncUrl, deviceToken: s.syncToken, since: 0 });
+            if (r.ok) { vault.settings.syncSince = r.since; vault.settings.syncLastAt = now(); vault.saveSettings(); }
+            chat = vault.chat(job.chatId);
+          }
+          if (!chat) throw new Error('That chat is not on this device yet. Sync first.');
+          await runner.send(chat.id, job.text);
+          const fresh = vault.chat(chat.id);
+          const last = [...(fresh?.messages || chat.messages)].reverse().find((m) => m.role === 'assistant' && m.status === 'done');
+          text = last?.text || '';
+          ok = true;
+        } catch (e) {
+          ok = false;
+          error = String(e);
+        }
+        try {
+          await fetch(`${base}/api/relay/result`, { method: 'POST', headers, body: JSON.stringify({ jobId: job.id, ok, text, error }), signal: AbortSignal.timeout(30_000) });
+        } catch { /* ignore */ }
+      }
+    } catch { /* ignore */ }
+    finally { relayBusy = false; }
+  })();
+}, 5_000);
 
 // --- client -------------------------------------------------------------------
 async function start(): Promise<void> {

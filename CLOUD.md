@@ -45,6 +45,8 @@ another person's pull.
 
 ## Get the two app files
 
+The landing page now links straight to the GitHub Release assets, so no upload is needed. The buttons light up on their own. To ship a new build, run the workflow again from the repository's Actions tab; the new files appear at the same links.
+
 A Windows installer needs Windows tools, and an APK needs the Android tools.
 The cloud host has neither, so **GitHub builds both for you** and puts them on
 the Releases page of the `syedibraheemshah26-lgtm/flock` repository.
@@ -62,27 +64,26 @@ The job takes about five minutes and refreshes that same Release.
 
 ### The phone app
 
-The APK is a window onto your own Flock server. It is 13 KB because it holds no
-agent of its own.
+The APK is its own app now. It signs into your cloud account and shows your
+synced chats. It does not need the desktop to be on or on the same Wi-Fi to
+read them. To run an agent on a synced chat, the desktop that owns it must be
+online; it picks up the request over the cloud.
 
 1. Install the APK on the phone. Android asks you to allow an install from your
    browser the first time; that is expected, the app is unsigned by a shop key.
-2. In the desktop app, open the **Flock** menu and turn on **Phone access (this Wi-Fi)**.
-3. In the desktop app, open **Settings → Remote control**. It shows an address
-   like `http://192.168.1.5:3000/?token=abc123`.
-4. Open the phone app and type that whole address, including `?token=…`.
-5. Keep the phone on the same Wi-Fi. The desktop must be running.
+2. Open the app and type your cloud address.
+3. Sign in with the same email and password you use on the desktop.
+4. Your synced chats appear. Open one to read it, or send a message to run it on
+   the desktop that owns it.
 
-## Put the download files on the host
+The old "connect to a desktop server" option is still there under the menu, for
+the full desktop UI over your local network.
 
-Make a folder `downloads` inside the folder from `FLOCK_HOME` (for example `/home/container/data/home/downloads`). Put files there:
+## Download files (no manual upload needed)
 
-- the desktop build, with `desktop` in the name: `Flock-desktop-win.exe`, `Flock-desktop-mac.dmg`, `Flock-desktop.AppImage`
-- the Android build: any `.apk` file
+The landing page links straight to the GitHub Release assets, so the buttons light up on their own. To ship a new build, run the workflow again from the repository's Actions tab; the new files appear at the same links.
 
-The landing page finds them by name and links to them. Until a file is there, its button says *coming soon*.
-
-Build the desktop file with `npm run desktop:dist` on your own computer. The result is in the `release` folder.
+You can still drop files into a `downloads` folder inside `FLOCK_HOME` to override the links (for example a private build).
 
 ## Make an account, then sign in a device
 

@@ -77,6 +77,7 @@ export const DEFAULT_SETTINGS: Settings = {
   syncUrl: '',
   syncToken: '',
   syncEmail: '',
+  syncDeviceId: '',
   syncDeviceName: '',
   syncSince: 0,
   syncLastAt: 0,
@@ -185,6 +186,7 @@ export class Vault {
     }
 
     this.settings = { ...DEFAULT_SETTINGS, ...readJson(path.join(this.root, 'settings.json'), {}) };
+    if (!this.settings.syncDeviceId) { this.settings.syncDeviceId = newId('dev'); this.saveSettings(); }
     this.accounts = readJson<Account[]>(path.join(this.root, 'accounts.json'), []);
     // Providers saved before `wire` and `vision` existed get safe defaults.
     this.providers = readJson<Provider[]>(path.join(this.root, 'providers.json'), []).map((p) => ({ ...p, wire: p.wire === 'anthropic' ? 'anthropic' : 'openai', vision: p.vision !== false }));
@@ -329,6 +331,7 @@ export class Vault {
       hasGithubToken: Boolean(this.settings.githubToken),
       syncPaired: Boolean(this.settings.syncToken),
       syncEmail: this.settings.syncEmail || '',
+      syncDeviceId: this.settings.syncDeviceId || '',
       syncDeviceName: this.settings.syncDeviceName || '',
       syncLastAt: this.settings.syncLastAt || 0,
       stats: this.stats,
@@ -404,6 +407,7 @@ export class Vault {
       folder: folder || path.join(FLOCK_HOME, 'workspaces', uid('ws')),
       createdAt: now(),
       defaultCanvasId: null,
+      originDeviceId: this.settings.syncDeviceId || '',
     };
     fs.mkdirSync(project.folder, { recursive: true });
     const canvas: Canvas = {

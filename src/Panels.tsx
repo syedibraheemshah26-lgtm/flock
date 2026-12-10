@@ -679,7 +679,7 @@ function CanvasPanel({ onDone, project }: { onDone: () => void; project?: Projec
         <input value={wallpaper} onChange={(e) => setWallpaper(e.target.value)} placeholder="https://…" />
       </div>
       <button className="btn tiny" onClick={async () => { await api.patch('/api/settings', { wallpaper: wallpaper || 'none' }); ui.refresh(); }}>Save wallpaper</button>
-      <div className="hint">Canvases in {project?.name}:</div>
+      <div className="hint">Canvases in {project?.name}:{project?.originDeviceId && project.originDeviceId !== ui.state.settings.syncDeviceId ? '  (started on another device)' : ''}</div>
       {canvases.map((c) => (
         <div className="row" key={c.id}>
           <span style={{ flex: 1 }}>{c.name} <span className="hint">{c.cards.length} cards</span></span>

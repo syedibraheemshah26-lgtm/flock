@@ -76,8 +76,8 @@ function changes(req: Request, res: Response): void {
 function push(req: Request, res: Response): void {
   const owner = ownerOf(req);
   if (!owner) return void needOwner(res);
-  const device = { id: ownerOf(req) || '' };
   const body = req.body || {};
+  const deviceId = String(body.deviceId || '').slice(0, 80) || (ownerOf(req) || '');
   const incoming = Array.isArray(body.docs) ? (body.docs as SyncDoc[]) : [];
   const rejected: string[] = [];
   for (const doc of incoming) {
@@ -90,7 +90,7 @@ function push(req: Request, res: Response): void {
     if (doc.body.length > MAX_BODY) { rejected.push(doc.path); continue; }
     const stamp = typeof doc.updatedAt === 'number' && doc.updatedAt > 0 ? doc.updatedAt : now();
     const at = docs.findIndex((d) => d.path === doc.path && (!d.owner || d.owner === owner));
-    const row: SyncDoc = { path: doc.path, body: doc.body, updatedAt: stamp, device: device.id, owner };
+    const row: SyncDoc = { path: doc.path, body: doc.body, updatedAt: stamp, device: deviceId, owner };
     if (at >= 0) docs[at] = row; else docs.push(row);
   }
   if (docs.length > MAX_DOCS) docs = docs.slice().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_DOCS);
@@ -223,8 +223,10 @@ export async function syncOnce(vaultRoot: string, config: SyncConfig & { since: 
       return { path: f.rel, body, updatedAt: Math.floor(updatedAt) };
     }).filter((d) => d.updatedAt > config.since && d.body.length <= MAX_BODY);
     let pushed = 0;
+    let deviceId = '';
+    try { const s = JSON.parse(fs.readFileSync(path.join(vaultRoot, 'settings.json'), 'utf8')) as { syncDeviceId?: string }; deviceId = String(s.syncDeviceId || ''); } catch { /* ignore */ }
     if (mine.length) {
-      const up = await fetch(`${base}/api/sync/push`, { method: 'POST', headers, body: JSON.stringify({ docs: mine }), signal: AbortSignal.timeout(60_000) });
+      const up = await fetch(`${base}/api/sync/push`, { method: 'POST', headers, body: JSON.stringify({ docs: mine, deviceId }), signal: AbortSignal.timeout(60_000) });
       const upData = (await up.json().catch(() => ({}))) as { accepted?: number; error?: string };
       if (!up.ok) return { ok: false, text: upData.error || `The cloud said no (${up.status}).`, pulled, pushed: 0, since: config.since };
       pushed = upData.accepted ?? mine.length;

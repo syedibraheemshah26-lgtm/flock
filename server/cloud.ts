@@ -6,6 +6,7 @@ import express from 'express';
 import { mountAuth } from './auth';
 import { mountSync } from './sync';
 import { mountLanding } from './landing';
+import { mountRelay } from './relay';
 
 const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';
@@ -18,6 +19,7 @@ app.get('/api/health', (_req, res) => res.json({ ok: true, version: '0.2.0', clo
 
 mountAuth(app);
 mountSync(app);
+mountRelay(app);
 mountLanding(app);
 
 app.listen(PORT, HOST, () => {
