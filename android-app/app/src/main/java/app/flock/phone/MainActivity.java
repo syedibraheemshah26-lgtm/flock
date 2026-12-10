@@ -29,6 +29,7 @@ import java.io.OutputStream;
 public class MainActivity extends Activity {
 
   static {
+    try { System.loadLibrary("c++_shared"); } catch (UnsatisfiedLinkError ignored) {}
     System.loadLibrary("native-lib");
     System.loadLibrary("node");
   }
