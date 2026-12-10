@@ -1,0 +1,626 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { Account, Canvas, Project } from '../shared/types';
+import { api, timeAgo, tokens } from './api';
+import { useUi, type PanelKind, type View } from './ui';
+
+export function Panels({ panel, onClose, project }: { panel: PanelKind | null; onClose: () => void; project?: Project }) {
+  if (!panel) return null;
+  const title =
+    panel === 'accounts' ? 'Claude accounts' :
+    panel === 'settings' ? 'Settings' :
+    panel === 'remote' ? 'Remote control' :
+    panel === 'trash' ? 'Deleted items' :
+    panel === 'project' ? 'New project' :
+    panel === 'canvas' ? 'Canvas' :
+    panel === 'skills' ? 'Skills' :
+    panel === 'providers' ? 'Models' : 'How Flock works';
+
+  return (
+    <div className="modal-back" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="modal" role="dialog">
+        <div className="modal-head">
+          <h3>{title}</h3>
+          <button className="icon-btn" onClick={onClose}>×</button>
+        </div>
+        <div className="modal-body">
+          {panel === 'accounts' ? <AccountsPanel /> : null}
+          {panel === 'settings' ? <SettingsPanel project={project} /> : null}
+          {panel === 'remote' ? <RemotePanel /> : null}
+          {panel === 'trash' ? <TrashPanel /> : null}
+          {panel === 'project' ? <ProjectPanel onDone={onClose} /> : null}
+          {panel === 'canvas' ? <CanvasPanel onDone={onClose} project={project} /> : null}
+          {panel === 'skills' ? <SkillsPanel /> : null}
+          {panel === 'providers' ? <ProvidersPanel /> : null}
+          {panel === 'help' ? <HelpPanel /> : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AccountsPanel() {
+  const ui = useUi();
+  const { state } = ui;
+  const [label, setLabel] = useState('');
+  const [plan, setPlan] = useState('Max');
+  const [token, setToken] = useState('');
+  const [message, setMessage] = useState('');
+  const [tokenFor, setTokenFor] = useState<string | null>(null);
+  const [pasteValue, setPasteValue] = useState('');
+  const [qrFor, setQrFor] = useState<string | null>(null);
+
+  const add = async () => {
+    const account = await api.post<Account>('/api/accounts', { label, plan, token: token || undefined });
+    setLabel('');
+    setToken('');
+    ui.refresh();
+    setMessage(`Added ${account.label}. ${account.state === 'ready' ? 'It is ready.' : 'Sign in now, or paste a token.'}`);
+  };
+
+  return (
+    <>
+      <div className="panel-card">
+        <div className="grid2">
+          <div className="field">
+            <label>Label</label>
+            <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Work Max, Personal Pro…" />
+          </div>
+          <div className="field">
+            <label>Plan (for your own notes)</label>
+            <select value={plan} onChange={(e) => setPlan(e.target.value)}>
+              <option>Max</option>
+              <option>Pro</option>
+              <option>Team</option>
+              <option>API</option>
+            </select>
+          </div>
+        </div>
+        <div className="field">
+          <label>Paste a Claude token (optional)</label>
+          <input value={token} onChange={(e) => setToken(e.target.value)} placeholder="sk-ant-oat…  (stored in the account's own config dir)" type="password" />
+        </div>
+        <div className="row">
+          <button className="btn primary" onClick={() => void add()} disabled={!label.trim() && !token.trim()}>Add account</button>
+          <span className="hint">Each account gets its own <code>CLAUDE_CONFIG_DIR</code>, so the sign-ins stay apart.</span>
+        </div>
+      </div>
+
+      {message ? <div className="hint">{message}</div> : null}
+
+      {state.accounts.length === 0 ? (
+        <div className="hint">
+          No accounts yet. Add one, then press Sign in: Flock runs <code>claude setup-token</code> inside that
+          account's config dir and shows you the link to open.
+        </div>
+      ) : null}
+
+      {state.accounts.map((account, index) => (
+        <div className="panel-card" key={account.id}>
+          <div className="acct">
+            <span className={`dot state-${account.state}`} />
+            <div className="meta">
+              <b>{account.label}</b> <span className="badge">{account.plan}</span>{' '}
+              <span className={`badge ${account.state === 'ready' ? 'ok' : account.state === 'cooling' ? 'warn' : 'err'}`}>{account.state}</span>
+              <div>
+                priority {index + 1} · {account.turns} turns · {tokens(account.outputTokens)} out · last used {account.lastUsedAt ? timeAgo(account.lastUsedAt) : 'never'}
+                {account.resetAt ? ` · back at ${new Date(account.resetAt).toLocaleTimeString()}` : ''}
+              </div>
+              {account.lastError ? <div style={{ color: 'var(--danger)' }}>{account.lastError}</div> : null}
+            </div>
+          </div>
+          <div className="row">
+            <button className="btn tiny" onClick={async () => {
+              const res = await api.post<{ ok: boolean; url?: string; text: string }>(`/api/accounts/${account.id}/login`);
+              if (res.url) { setQrFor(res.url); setMessage(`Open this link and sign in: ${res.url}`); }
+              else setMessage(res.text || 'No sign-in link came back.');
+              ui.refresh();
+            }}>Sign in</button>
+            <button className="btn tiny" onClick={async () => {
+              const res = await api.post<{ ok: boolean; text: string }>(`/api/accounts/${account.id}/test`);
+              setMessage(`${account.label}: ${res.text}`);
+              ui.refresh();
+            }}>Test</button>
+            <button className="btn tiny" onClick={() => { setTokenFor(account.id); setPasteValue(''); }}>Paste token</button>
+            <button className="btn tiny" onClick={async () => {
+              await api.patch(`/api/accounts/${account.id}`, { state: account.state === 'paused' ? 'ready' : 'paused', enabled: account.state !== 'paused' });
+              ui.refresh();
+            }}>{account.state === 'paused' ? 'Unpause' : 'Pause'}</button>
+            <button className="btn tiny" onClick={async () => {
+              await api.post(`/api/accounts/${account.id}/resume`);
+              ui.refresh();
+            }}>Clear cooldown</button>
+            <div style={{ flex: 1 }} />
+            <button className="btn tiny ghost" onClick={async () => {
+              const ids = state.accounts.map((a) => a.id);
+              if (index === 0) return;
+              [ids[index - 1], ids[index]] = [ids[index], ids[index - 1]];
+              await api.post('/api/accounts/reorder', { ids });
+              ui.refresh();
+            }}>↑</button>
+            <button className="btn tiny ghost" onClick={async () => {
+              const ids = state.accounts.map((a) => a.id);
+              if (index === ids.length - 1) return;
+              [ids[index + 1], ids[index]] = [ids[index], ids[index + 1]];
+              await api.post('/api/accounts/reorder', { ids });
+              ui.refresh();
+            }}>↓</button>
+            <button className="btn tiny danger" onClick={async () => {
+              if (!window.confirm(`Remove ${account.label}? Its config dir stays on disk.`)) return;
+              await api.del(`/api/accounts/${account.id}`);
+              ui.refresh();
+            }}>Remove</button>
+          </div>
+          {tokenFor === account.id ? (
+            <div className="row">
+              <input
+                value={pasteValue}
+                onChange={(e) => setPasteValue(e.target.value)}
+                placeholder="sk-ant-oat…"
+                style={{ flex: 1, background: 'var(--bg-2)', border: '1px solid var(--line)', borderRadius: 8, padding: '6px 8px' }}
+              />
+              <button className="btn tiny primary" onClick={async () => {
+                await api.post(`/api/accounts/${account.id}/token`, { token: pasteValue });
+                setTokenFor(null);
+                ui.refresh();
+                setMessage('Token saved in ' + account.configDir);
+              }}>Save</button>
+            </div>
+          ) : null}
+        </div>
+      ))}
+
+      {qrFor ? (
+        <div className="panel-card">
+          <div className="hint">Sign in link</div>
+          <div className="row"><code style={{ fontSize: 11.5, wordBreak: 'break-all' }}>{qrFor}</code></div>
+          <button className="btn tiny ghost" onClick={() => setQrFor(null)}>Hide</button>
+        </div>
+      ) : null}
+
+      <div className="hint">
+        Order matters: Flock runs the first ready account. When a turn hits its usage limit, that account cools
+        down until its reset time and the next ready account carries the chat on, with a digest of the work so far.
+      </div>
+    </>
+  );
+}
+
+const THEMES = [
+  { id: 'midnight', name: 'Midnight', bg: '#0b0d12', panel: '#151922', accent: '#ff8a3d' },
+  { id: 'graphite', name: 'Graphite', bg: '#101214', panel: '#1a1d21', accent: '#e2e8f0' },
+  { id: 'dusk', name: 'Dusk', bg: '#141020', panel: '#1e1630', accent: '#c084fc' },
+  { id: 'neon', name: 'Neon', bg: '#05060f', panel: '#0e1124', accent: '#22d3ee' },
+  { id: 'daylight', name: 'Daylight', bg: '#f4f6fb', panel: '#ffffff', accent: '#ea580c' },
+  { id: 'paper', name: 'Paper', bg: '#f1ebdf', panel: '#fffdf7', accent: '#a16207' },
+];
+
+function ProvidersPanel() {
+  const ui = useUi();
+  const [name, setName] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [model, setModel] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [message, setMessage] = useState('');
+
+  const add = async () => {
+    try {
+      await api.post('/api/providers', { name, baseUrl, model, apiKey: apiKey || undefined });
+      setName(''); setBaseUrl(''); setModel(''); setApiKey('');
+      ui.refresh();
+      setMessage('Model added. Pick it in any chat’s model menu.');
+    } catch (err) {
+      setMessage(String(err));
+    }
+  };
+
+  return (
+    <>
+      <div className="hint">
+        Any endpoint that speaks the OpenAI chat-completions API works here: OpenRouter, Groq, Together,
+        LM Studio, Ollama (<code>http://localhost:11434/v1</code>), vLLM or your own gateway. The model gets
+        five tools (list, read, write, edit, run a command) that work in the project folder.
+      </div>
+
+      {ui.state.providers.map((p) => (
+        <div className="panel-card" key={p.id}>
+          <div className="row">
+            <b>{p.name}</b>
+            <span className="badge">{p.model}</span>
+            <span className={`badge ${p.hasKey ? 'ok' : 'warn'}`}>{p.hasKey ? 'key saved' : 'no key'}</span>
+            <div style={{ flex: 1 }} />
+            <button className="btn tiny" onClick={async () => {
+              const res = await api.post<{ ok: boolean; text: string }>(`/api/providers/${p.id}/test`);
+              setMessage(`${p.name}: ${res.ok ? 'answered' : 'failed'} · ${res.text}`);
+            }}>Test</button>
+            <button className="btn tiny danger" onClick={async () => {
+              await api.del(`/api/providers/${p.id}`);
+              ui.refresh();
+            }}>Remove</button>
+          </div>
+          <div className="hint">{p.baseUrl}</div>
+        </div>
+      ))}
+
+      <div className="panel-card">
+        <div className="grid2">
+          <div className="field"><label>Name</label><input value={name} onChange={(e) => setName(e.target.value)} placeholder="OpenRouter · Llama" /></div>
+          <div className="field"><label>Model id</label><input value={model} onChange={(e) => setModel(e.target.value)} placeholder="meta-llama/llama-3.3-70b-instruct" /></div>
+        </div>
+        <div className="field"><label>Base URL</label><input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="https://openrouter.ai/api/v1" /></div>
+        <div className="field"><label>API key (stored in ~/.flock, never in the vault)</label><input value={apiKey} onChange={(e) => setApiKey(e.target.value)} type="password" placeholder="sk-…  (leave empty for a local model)" /></div>
+        <div className="row">
+          <button className="btn primary" disabled={!name.trim() || !baseUrl.trim() || !model.trim()} onClick={() => void add()}>Add model</button>
+          <span className="hint">Then open a chat, click the model name and pick it.</span>
+        </div>
+      </div>
+      {message ? <div className="hint">{message}</div> : null}
+    </>
+  );
+}
+
+function SettingsPanel({ project }: { project?: Project }) {
+  const ui = useUi();
+  const { state } = ui;
+  const s = state.settings;
+
+  const save = async (patch: Record<string, unknown>) => {
+    await api.patch('/api/settings', patch);
+    ui.refresh();
+  };
+
+  const stats = state.stats.slice(-14);
+
+  return (
+    <>
+      <div className="panel-card">
+        <b>Theme</b>
+        <div className="hint">This changes the whole look: background, panels, lines, text and accent.</div>
+        <div className="theme-grid">
+          {THEMES.map((t) => (
+            <button
+              key={t.id}
+              className={`theme-card${(s.uiTheme || 'midnight') === t.id ? ' on' : ''}`}
+              onClick={() => void save({ uiTheme: t.id })}
+              title={t.name}
+            >
+              <span className="theme-swatch" style={{ background: t.bg }}>
+                <i style={{ background: t.panel }} />
+                <i style={{ background: t.accent }} />
+              </span>
+              <span>{t.name}</span>
+            </button>
+          ))}
+        </div>
+        <div className="grid2">
+          <div className="field">
+            <label>Mode</label>
+            <select value={s.theme} onChange={(e) => void save({ theme: e.target.value })}>
+              <option value="dark">Dark</option>
+              <option value="light">Light</option>
+              <option value="system">System</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>Accent</label>
+            <select value={s.skin} onChange={(e) => void save({ skin: e.target.value })}>
+              <option value="ember">Ember</option>
+              <option value="mint">Mint</option>
+              <option value="violet">Violet</option>
+              <option value="ocean">Ocean</option>
+              <option value="rose">Rose</option>
+            </select>
+          </div>
+          <div className="field">
+            <label>Card opacity: {Math.round(s.cardOpacity * 100)}%</label>
+            <input type="range" min={40} max={100} value={Math.round(s.cardOpacity * 100)} onChange={(e) => void save({ cardOpacity: Number(e.target.value) / 100 })} />
+          </div>
+          <div className="field">
+            <label>Editor command</label>
+            <input value={s.editor} onChange={(e) => void save({ editor: e.target.value })} placeholder="code, cursor, zed, system" />
+          </div>
+          <div className="field">
+            <label>Canvas wallpaper URL (empty for none)</label>
+            <input
+              value={s.wallpaper === 'none' ? '' : s.wallpaper}
+              onChange={(e) => void save({ wallpaper: e.target.value || 'none' })}
+              placeholder="https://…"
+            />
+          </div>
+          <div className="field">
+            <label>Canvas only (hide sidebar and tabs)</label>
+            <button className="btn" onClick={() => void save({ canvasOnly: !s.canvasOnly })}>{s.canvasOnly ? 'On' : 'Off'}</button>
+          </div>
+        </div>
+      </div>
+
+      <div className="panel-card">
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <b>What your agents wrote</b>
+          <span className="hint">local only</span>
+        </div>
+        <div className="row" style={{ gap: 14 }}>
+          {(['turns', 'outputTokens', 'lines'] as const).map((key) => {
+            const today = state.stats.find((d) => d.day === new Date().toISOString().slice(0, 10));
+            const week = state.stats.filter((d) => Date.now() - new Date(d.day).getTime() < 7 * 86400000).reduce((n, d) => n + d[key], 0);
+            const month = state.stats.filter((d) => Date.now() - new Date(d.day).getTime() < 31 * 86400000).reduce((n, d) => n + d[key], 0);
+            return (
+              <div key={key} className="panel-card" style={{ flex: 1, padding: 8 }}>
+                <div className="hint">{key === 'outputTokens' ? 'tokens out' : key}</div>
+                <b style={{ fontSize: 15 }}>{key === 'outputTokens' ? tokens(today?.[key] || 0) : today?.[key] || 0}</b>
+                <div className="hint">week {key === 'outputTokens' ? tokens(week) : week} · month {key === 'outputTokens' ? tokens(month) : month}</div>
+              </div>
+            );
+          })}
+        </div>
+        <div className="row" style={{ alignItems: 'flex-end', height: 46, gap: 3 }}>
+          {stats.map((d) => {
+            const max = Math.max(1, ...stats.map((x) => x.outputTokens));
+            return <div key={d.day} title={`${d.day}: ${d.outputTokens} tokens`} style={{ flex: 1, height: `${Math.max(4, (d.outputTokens / max) * 100)}%`, background: 'var(--accent)', borderRadius: 3, opacity: 0.75 }} />;
+          })}
+        </div>
+      </div>
+
+      <div className="panel-card">
+        <b>Files</b>
+        <div className="hint">Vault: <code>vault/</code> in the app folder. Chats, notes, canvases, cards and accounts are plain files. Nothing goes through a server but this one.</div>
+        {project ? <div className="hint">Project folder: <code>{project.folder}</code></div> : null}
+        <div className="row">
+          <button className="btn tiny" onClick={() => { void api.post(`/api/projects/${project?.id}/open-editor`); }}>Open the folder</button>
+          <button className="btn tiny" onClick={() => ui.openPanel('remote')}>Remote control</button>
+          <button className="btn tiny" onClick={() => ui.openPanel('trash')}>Deleted items</button>
+          <button className="btn tiny" onClick={() => ui.openPanel('skills')}>Skills</button>
+          <button className="btn tiny" onClick={() => ui.openPanel('providers')}>Models</button>
+          <button className="btn tiny ghost" onClick={() => ui.openPanel('help')}>Help</button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function RemotePanel() {
+  const [data, setData] = useState<{ url: string; qr: string; token: string } | null>(null);
+  useEffect(() => {
+    void api.get<{ url: string; qr: string; token: string }>('/api/remote').then(setData).catch(() => setData(null));
+  }, []);
+  return (
+    <div className="panel-card">
+      {data ? (
+        <>
+          <div className="qr" dangerouslySetInnerHTML={{ __html: data.qr }} />
+          <div className="hint">Scan this on your phone, on the same Wi-Fi. The link carries a token for this session.</div>
+          <code style={{ fontSize: 11.5, wordBreak: 'break-all' }}>{data.url}</code>
+          <div className="hint">Run the server with <code>FLOCK_REMOTE=1</code> to make every API call need the token, including the ones from the phone.</div>
+        </>
+      ) : (
+        <div className="hint">The remote link is not ready.</div>
+      )}
+    </div>
+  );
+}
+
+function TrashPanel() {
+  const ui = useUi();
+  const [items, setItems] = useState<{ name: string; at: number; kind: string }[]>([]);
+  useEffect(() => { void api.get<{ name: string; at: number; kind: string }[]>('/api/trash').then(setItems); }, []);
+  return (
+    <>
+      <div className="hint">Items you delete stay here for 3 days. Notes and cards can come back with one click.</div>
+      {items.length === 0 ? <div className="hint">Nothing deleted.</div> : null}
+      {items.map((item) => (
+        <div className="panel-card" key={item.name}>
+          <div className="row">
+            <span className="badge">{item.kind}</span>
+            <span style={{ flex: 1, fontSize: 12 }}>{item.name}</span>
+            <span className="hint">{new Date(item.at).toLocaleDateString()}</span>
+            <button className="btn tiny" onClick={async () => {
+              const res = await api.post<{ ok: boolean; kind?: string }>('/api/trash/restore', { name: item.name });
+              ui.toast(res.ok ? `Restored to ${res.kind}.` : 'This kind cannot be restored by hand; the files are in vault/trash.', res.ok ? 'info' : 'warn');
+              ui.refresh();
+              setItems(items.filter((i) => i.name !== item.name));
+            }}>Restore</button>
+          </div>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function ProjectPanel({ onDone }: { onDone: () => void }) {
+  const ui = useUi();
+  const [name, setName] = useState('');
+  const [folder, setFolder] = useState('');
+  return (
+    <>
+      <div className="field"><label>Project name</label><input value={name} onChange={(e) => setName(e.target.value)} placeholder="My app" autoFocus /></div>
+      <div className="field"><label>Code folder (empty makes one under ~/.flock/workspaces)</label><input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/home/me/code/app" /></div>
+      <div className="row">
+        <button className="btn primary" disabled={!name.trim()} onClick={async () => {
+          const project = await api.post<Project>('/api/projects', { name, folder: folder || undefined });
+          ui.refresh();
+          const state = await api.state();
+          const canvas = state.canvases.find((c) => c.id === project.defaultCanvasId);
+          if (canvas) ui.openView({ kind: 'canvas', id: canvas.id });
+          onDone();
+        }}>Make project</button>
+        <button className="btn ghost" onClick={onDone}>Cancel</button>
+      </div>
+      <div className="hint">A project is a code folder plus as many canvases as you like.</div>
+    </>
+  );
+}
+
+function CanvasPanel({ onDone, project }: { onDone: () => void; project?: Project }) {
+  const ui = useUi();
+  const [name, setName] = useState('');
+  const [wallpaper, setWallpaper] = useState(ui.state.settings.wallpaper === 'none' ? '' : ui.state.settings.wallpaper);
+  const canvases = ui.state.canvases.filter((c) => c.projectId === project?.id);
+  return (
+    <>
+      <div className="field"><label>New canvas name</label><input value={name} onChange={(e) => setName(e.target.value)} placeholder="Main" /></div>
+      <div className="row">
+        <button className="btn primary" disabled={!name.trim() || !project} onClick={async () => {
+          if (!project) return;
+          const canvas = await api.post<Canvas>('/api/canvases', { projectId: project.id, name });
+          ui.refresh();
+          ui.openView({ kind: 'canvas', id: canvas.id });
+          onDone();
+        }}>Make canvas</button>
+      </div>
+      <div className="field"><label>Wallpaper for every canvas (URL, empty for dots)</label>
+        <input value={wallpaper} onChange={(e) => setWallpaper(e.target.value)} placeholder="https://…" />
+      </div>
+      <button className="btn tiny" onClick={async () => { await api.patch('/api/settings', { wallpaper: wallpaper || 'none' }); ui.refresh(); }}>Save wallpaper</button>
+      <div className="hint">Canvases in {project?.name}:</div>
+      {canvases.map((c) => (
+        <div className="row" key={c.id}>
+          <span style={{ flex: 1 }}>{c.name} <span className="hint">{c.cards.length} cards</span></span>
+          <button className="btn tiny ghost" onClick={() => ui.openView({ kind: 'canvas', id: c.id })}>Open</button>
+          <button className="btn tiny danger" onClick={async () => { await api.del(`/api/canvases/${c.id}`); ui.refresh(); }}>Delete</button>
+        </div>
+      ))}
+    </>
+  );
+}
+
+function SkillsPanel() {
+  const ui = useUi();
+  const [name, setName] = useState('');
+  const [body, setBody] = useState('');
+  const [editing, setEditing] = useState<string | null>(null);
+  return (
+    <>
+      <div className="hint">A skill is a Markdown file in <code>vault/skills</code>. Type <code>/name</code> in a chat to attach it.</div>
+      {ui.state.skills.map((skill) => (
+        <div className="panel-card" key={skill}>
+          <div className="row">
+            <b>/{skill}</b>
+            <div style={{ flex: 1 }} />
+            <button className="btn tiny" onClick={async () => {
+              const res = await api.get<{ name: string; body: string }>(`/api/skills/${skill}`);
+              setEditing(skill); setName(skill); setBody(res.body);
+            }}>Edit</button>
+          </div>
+        </div>
+      ))}
+      <div className="panel-card">
+        <div className="field"><label>Name</label><input value={name} onChange={(e) => setName(e.target.value)} placeholder="review" /></div>
+        <div className="field"><label>Instructions</label><textarea rows={6} value={body} onChange={(e) => setBody(e.target.value)} placeholder="When this skill is attached, do…" /></div>
+        <div className="row">
+          <button className="btn primary" disabled={!name.trim()} onClick={async () => {
+            await api.post('/api/skills', { name, body });
+            ui.refresh();
+            ui.toast(`${editing ? 'Updated' : 'Saved'} /${name}.`);
+            setEditing(null); setName(''); setBody('');
+          }}>{editing ? 'Save skill' : 'Add skill'}</button>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function HelpPanel() {
+  return (
+    <>
+      <div className="hint">Flock runs Claude Code agents on a canvas. Each chat is a real agent with its own folder, model, permissions and Claude account.</div>
+      <div className="panel-card">
+        <b>Shortcuts</b>
+        <div className="hint">⌘K / Ctrl+K find and go to anything · Shift+click selects more cards · Alt+drag or middle-drag pans · Ctrl+wheel zooms · Enter sends · Shift+Enter is a new line</div>
+      </div>
+      <div className="panel-card">
+        <b>Accounts</b>
+        <div className="hint">Add as many Claude accounts as you like. Each has its own config dir. The first ready account runs a chat. On a usage limit it cools until the reset time and the next account continues, with a digest of the chat so far.</div>
+      </div>
+      <div className="panel-card">
+        <b>Files</b>
+        <div className="hint">Everything is under <code>vault/</code>: <code>projects/&lt;id&gt;/chats/*.json</code>, <code>canvases/*.json</code>, <code>notes/*.md</code>, <code>cards/*.html</code>, <code>accounts.json</code>. Undo uses a hidden git repo inside the project folder.</div>
+      </div>
+    </>
+  );
+}
+
+// --- find and jump ------------------------------------------------------------
+export function Palette({ onClose }: { onClose: () => void }) {
+  const ui = useUi();
+  const [q, setQ] = useState('');
+  const [index, setIndex] = useState(0);
+  const [remote, setRemote] = useState<{ kind: string; id: string; title: string; snippet: string }[]>([]);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => { inputRef.current?.focus(); }, []);
+
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      if (!q.trim()) { setRemote([]); return; }
+      void api.get<{ kind: string; id: string; title: string; snippet: string }[]>(`/api/search?q=${encodeURIComponent(q)}`).then(setRemote).catch(() => setRemote([]));
+    }, 130);
+    return () => window.clearTimeout(handle);
+  }, [q]);
+
+  const items = useMemo(() => {
+    const { state } = ui;
+    const local: { kind: string; title: string; sub?: string; view: View }[] = [];
+    for (const p of state.projects) {
+      local.push({ kind: 'project', title: p.name, sub: p.folder, view: { kind: 'canvas', id: p.defaultCanvasId || '' } });
+    }
+    for (const c of state.canvases) local.push({ kind: 'canvas', title: c.name, sub: 'canvas', view: { kind: 'canvas', id: c.id } });
+    for (const c of state.chats) local.push({ kind: 'chat', title: c.title, sub: c.isConductor ? 'assistant' : c.status, view: { kind: 'chat', id: c.id } });
+    for (const n of state.notes) local.push({ kind: 'note', title: n.title, sub: 'note', view: { kind: 'note', id: n.id } });
+    for (const c of state.cards) local.push({ kind: 'card', title: c.title, sub: 'card', view: { kind: 'card', id: c.id } });
+    for (const f of state.focuses) local.push({ kind: 'focus', title: f.name, sub: 'saved focus', view: { kind: 'focus', id: f.canvasId, meta: f.cardIds.join(',') } });
+    for (const r of remote) {
+      if (r.kind === 'project') continue;
+      local.push({
+        kind: r.kind,
+        title: r.title,
+        sub: r.snippet,
+        view: r.kind === 'chat' ? { kind: 'chat', id: r.id } : r.kind === 'note' ? { kind: 'note', id: r.id } : r.kind === 'card' ? { kind: 'card', id: r.id } : { kind: 'canvas', id: r.id },
+      });
+    }
+    const needle = q.trim().toLowerCase();
+    const seen = new Set<string>();
+    return local
+      .filter((item) => item.view.id)
+      .filter((item) => !needle || `${item.kind} ${item.title} ${item.sub || ''}`.toLowerCase().includes(needle))
+      .filter((item) => {
+        const key = `${item.kind}:${item.view.id}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .slice(0, 30);
+  }, [q, remote, ui]);
+
+  const go = (item: { view: View }) => {
+    ui.openView(item.view);
+    onClose();
+  };
+
+  return (
+    <div className="modal-back" style={{ alignItems: 'flex-start', paddingTop: 0 }} onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="palette">
+        <input
+          ref={inputRef}
+          value={q}
+          placeholder="Go to a project, canvas, agent, note or card…"
+          onChange={(e) => { setQ(e.target.value); setIndex(0); }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') { e.preventDefault(); setIndex((i) => Math.min(items.length - 1, i + 1)); }
+            if (e.key === 'ArrowUp') { e.preventDefault(); setIndex((i) => Math.max(0, i - 1)); }
+            if (e.key === 'Enter' && items[index]) go(items[index]);
+            if (e.key === 'Escape') onClose();
+          }}
+        />
+        <div className="palette-list">
+          {items.map((item, i) => (
+            <button key={`${item.kind}-${item.view.id}-${i}`} className={`palette-item${i === index ? ' hl' : ''}`} onMouseEnter={() => setIndex(i)} onClick={() => go(item)}>
+              <span className="kind">{item.kind}</span>
+              <span>{item.title}</span>
+              <span className="sub">{item.sub}</span>
+            </button>
+          ))}
+          {items.length === 0 ? <div className="hint" style={{ padding: 10 }}>No match.</div> : null}
+        </div>
+      </div>
+    </div>
+  );
+}

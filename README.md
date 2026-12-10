@@ -1,0 +1,193 @@
+# Flock
+
+A local-first workspace where many Claude Code agents work side by side on canvases
+you shape, on a stack of Claude accounts that switches when one runs out.
+
+Flock is a new project. It follows the same ideas as Morphy (chats on a canvas,
+projects as folders, notes and cards as files, focus mode, undo a turn), and adds
+its own feature: **a stack of Claude accounts with automatic failover**.
+
+See [FEATURES.md](FEATURES.md) for the full plan, every feature, and what is
+built, simplified or not built.
+
+## Run it
+
+```bash
+npm install
+npm run dev
+```
+
+Open http://localhost:3000. Node 20 or newer is needed. Git must be on the PATH
+for undo and for "its own copy"; Flock still runs without it.
+
+```bash
+npm run build     # typecheck + production bundle
+npm start         # serve the built app
+```
+
+## Claude Code
+
+A chat is a real agent: Flock spawns
+
+```
+claude -p --output-format stream-json --verbose --model <model> --permission-mode <mode> \
+       --session-id <id>        # first turn
+       --resume <id>            # later turns
+```
+
+in the project folder, with the account's own `CLAUDE_CONFIG_DIR`. Steps, tool
+output and text stream into the card as the CLI emits them.
+
+No `claude` command on the machine? Flock runs a **demo agent** instead. It writes
+real files, takes real snapshots and can be undone, so the whole app works without
+an account. The badge at the top of the sidebar says `claude` or `demo`.
+
+## The account stack
+
+Each account is a separate Claude sign-in:
+
+- `vault/accounts.json` holds the list: label, plan, priority, state, usage.
+- Each account has a config dir at `~/.flock/accounts/<id>/claude`. That is where
+  the sign-in lives, so two accounts never share credentials. Tokens are not kept
+  in the vault and are never returned by the API.
+- **Sign in** runs `claude setup-token` with that config dir and gives you the link.
+  You can also paste a token (`CLAUDE_CODE_OAUTH_TOKEN` for that account).
+- The **first ready account** in priority order runs a chat.
+- When a turn hits a usage limit, Flock reads the error, parses the reset time
+  ("resets at 3pm", "try again in 2 hours 30 minutes", an ISO date), marks the
+  account `cooling` until then, and **runs the turn again on the next ready
+  account**. The new session gets a digest of the chat and the steps so far, so the
+  work continues where it stopped.
+- A cooling account returns to `ready` by itself at its reset time.
+- A chat can be pinned to one account, or set to auto-switch off.
+
+To try the switch without a real limit, set `FLOCK_DEMO_LIMIT` to an account label:
+
+```bash
+FLOCK_DEMO_LIMIT="Work Max" npm run dev
+```
+
+## Where your work is
+
+```
+vault/
+  settings.json
+  accounts.json
+  stats.json
+  projects/<id>/project.json
+  projects/<id>/chats/<id>.json        # transcript, steps, usage, account, queue
+  projects/<id>/canvases/<id>.json     # cards with x, y, w, h, z
+  notes/<id>.md
+  cards/<id>.html                      # a card is one HTML file
+  skills/<name>.md
+  trash/                               # deleted items, kept 3 days
+```
+
+Project folders (your code) default to `./workspaces/<name>` and can point at any
+folder. Every turn takes a snapshot in a hidden git repo at
+`<project>/.flock/undo.git`, so ↶ undo puts back every file the turn changed and
+removes the files it added.
+
+## Solo: one agent at a time
+
+Press **Solo** in the tab bar or the sidebar. Solo gives one agent the whole window:
+
+- a rail on the left holds the agents of the current project;
+- the header shows the project, the model and the account that will run it;
+- `New agent` starts another one, and the rail switches between them;
+- when an account hits its limit, the header shows how many are cooling and a
+  button wakes the one that frees up first.
+
+Solo is the same chat engine as the canvas, so queued messages, steps, undo and
+account failover all work there.
+
+## Custom models (OpenAI-compatible)
+
+Settings → **Models** adds any endpoint that speaks the OpenAI chat-completions
+API: OpenRouter, Groq, Together, LM Studio, Ollama (`http://localhost:11434/v1`),
+vLLM or your own gateway. Give it a name, a base URL, a model id and a key.
+
+The key is written to `~/.flock/providers/<id>.key`, never to the vault and never
+to a browser. In any chat, click the model name in the composer to switch between
+Claude Code and your models. The model gets five tools that run in the project
+folder: list, read, write, edit and run a command. Read-only mode removes the
+tools that can change files.
+
+A local mock endpoint is included for testing the loop:
+
+```bash
+node scripts/mock-openai.mjs 4599
+# then add base URL http://127.0.0.1:4599/v1 and model mock-1
+```
+
+## Themes
+
+Settings → **Theme** changes the whole look, not just the accent: background,
+panels, lines and text. **Midnight**, **Graphite**, **Dusk**, **Neon**,
+**Daylight** and **Paper**, in dark, light or system mode, with five accents.
+
+## Phone and desktop
+
+Flock is an installable web app. Open it in a browser, then:
+
+- **Android / Chrome**: menu → *Install app* or *Add to Home screen*.
+- **iPhone / Safari**: Share → *Add to Home Screen*.
+- **Desktop Chrome or Edge**: the install icon in the address bar.
+
+A service worker keeps the app shell, so the window opens without a network. Your
+agents still need the server.
+
+For the phone on the same Wi-Fi, open Settings → Remote control and scan the code.
+
+## Cloud hosting
+
+A server build is included. The app makes a good fit for a small VPS or a bot
+host that runs one container, a port and a volume.
+
+```bash
+docker compose up -d --build
+```
+
+That gives you http://your-host:3000, a `flock-data` volume for the vault, a
+password gate (`FLOCK_PASSWORD`), and a SQLite mirror of every write next to the
+files. Change the project folder in the app to a folder inside the volume so the
+agents work on code that stays after a restart.
+
+Without Docker:
+
+```bash
+npm ci && npm run build
+FLOCK_PASSWORD=… FLOCK_VAULT=/data/vault npm start
+```
+
+The health route for a host or a load balancer is `GET /api/health`.
+
+The SQLite mirror is the "database" half of the mix: set `FLOCK_STORE=sqlite` and
+every document write also lands in `~/.flock/flock.db` (table `documents`). Files
+stay the source of truth, so you can still open the vault in git or an editor.
+
+## Environment
+
+| Variable | Meaning |
+|---|---|
+| `PORT` | HTTP port, default 3000 |
+| `HOST` | Bind address, default 0.0.0.0 |
+| `FLOCK_VAULT` | Where the vault folder lives |
+| `FLOCK_HOME` | Where account, provider keys and the database live, default `~/.flock` |
+| `FLOCK_RUNNER` | `demo` forces the demo agent, `claude` forces the CLI |
+| `FLOCK_STORE` | `sqlite` mirrors every write into a SQLite database |
+| `FLOCK_PASSWORD` | Cloud gate: a password before anything opens |
+| `FLOCK_REMOTE=1` | Every API and WebSocket call needs the remote token |
+| `FLOCK_DEMO_LIMIT` | Demo mode: this account label reports a usage limit |
+
+## Shortcuts
+
+| Key | Does |
+|---|---|
+| `Ctrl/⌘ + K` | Find and go to any project, canvas, chat, note or card |
+| `Enter` | Send |
+| `Shift + Enter` | New line |
+| `Shift + click` | Select more cards |
+| `Alt + drag`, middle drag | Pan the canvas |
+| `Ctrl + wheel` | Zoom |
+| `Esc` | Close a panel |

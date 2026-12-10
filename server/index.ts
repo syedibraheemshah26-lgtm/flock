@@ -1,0 +1,622 @@
+import express from 'express';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import QRCode from 'qrcode';
+import { spawn } from 'node:child_process';
+import { WebSocketServer, type WebSocket } from 'ws';
+import type { Canvas, Chat, ServerEvent } from '../shared/types';
+import { AccountStack, ACCOUNTS_DIR } from './accounts';
+import { hasGit, mergeBranch, worktreeAdd } from './git';
+import { Runner } from './runner';
+import { FLOCK_HOME, newId, now, providerHasKey, setProviderKey, Vault } from './vault';
+import { initStore, storeStats } from './store';
+
+const PORT = Number(process.env.PORT || 3000);
+const HOST = process.env.HOST || '0.0.0.0';
+const REMOTE_ONLY = process.env.FLOCK_REMOTE === '1';
+
+const vault = new Vault();
+vault.load();
+initStore(path.join(FLOCK_HOME, 'flock.db'));
+
+const app = express();
+const server = http.createServer(app);
+// noServer: Vite's hot-reload socket shares this HTTP server, so each upgrade is
+// routed by path here instead of letting two servers fight over it.
+const wss = new WebSocketServer({ noServer: true });
+const clients = new Set<WebSocket>();
+
+function emit(event: ServerEvent): void {
+  const data = JSON.stringify(event);
+  for (const ws of clients) {
+    if (ws.readyState === 1) {
+      try { ws.send(data); } catch { /* ignore */ }
+    }
+  }
+}
+
+const accounts = new AccountStack(vault, (e) => emit(e as ServerEvent));
+const runner = new Runner(vault, accounts, emit);
+
+app.use(express.json({ limit: '8mb' }));
+app.use(express.urlencoded({ extended: false }));
+
+// --- cloud gate ---------------------------------------------------------------
+// Set FLOCK_PASSWORD when the app runs on a server, so only you can open it.
+const PASSWORD = process.env.FLOCK_PASSWORD || '';
+const SESSION = 'flock_key';
+
+app.get('/login', (_req, res) => {
+  res.type('html').send(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Flock</title>
+  <style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b0d12;color:#e8ecf4;font:14px system-ui}
+  form{background:#151922;border:1px solid #252b38;border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:10px;width:280px}
+  h1{font-size:16px;margin:0 0 6px}input{padding:9px;border-radius:9px;border:1px solid #252b38;background:#10131a;color:inherit}
+  button{padding:9px;border-radius:9px;border:0;background:#ff8a3d;color:#12151c;font-weight:600}</style></head>
+  <body><form method="post" action="/login"><h1>Flock</h1><input name="password" type="password" placeholder="Password" autofocus>
+  <button type="submit">Open</button><small style="color:#8b95a8">Your own server, your own agents.</small></form></body></html>`);
+});
+
+app.post('/login', (req, res) => {
+  if (!PASSWORD || String(req.body?.password || '') === PASSWORD) {
+    res.cookie?.(SESSION, 'open', { httpOnly: true, sameSite: 'lax', maxAge: 30 * 24 * 3600 * 1000 });
+    if (!res.cookie) res.setHeader('set-cookie', `${SESSION}=open; Path=/; HttpOnly; Max-Age=2592000; SameSite=Lax`);
+    res.redirect('/');
+    return;
+  }
+  res.redirect('/login?bad=1');
+});
+
+app.use((req, res, next) => {
+  if (!PASSWORD) return next();
+  if (req.path === '/login' || req.path === '/api/health') return next();
+  const cookie = String(req.headers.cookie || '');
+  if (cookie.includes(`${SESSION}=open`)) return next();
+  if (req.path.startsWith('/api/')) return res.status(401).json({ error: 'Sign in at /login first.' });
+  return res.redirect('/login');
+});
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, version: '0.1.0', runner: vault.state().runner, db: storeStats(), vault: vault.root });
+});
+
+// --- remote token -------------------------------------------------------------
+const tokenFile = path.join(FLOCK_HOME, 'remote-token');
+fs.mkdirSync(FLOCK_HOME, { recursive: true });
+if (!fs.existsSync(tokenFile)) {
+  fs.writeFileSync(tokenFile, newId('tok').replace(/[^a-z0-9]/g, ''), { encoding: 'utf8', mode: 0o600 });
+}
+const remoteToken = fs.readFileSync(tokenFile, 'utf8').trim();
+
+function isLocal(req: express.Request): boolean {
+  const ip = req.socket.remoteAddress || '';
+  return ip.includes('127.0.0.1') || ip.includes('::1') || ip.includes('::ffff:127.0.0.1');
+}
+
+app.use((req, res, next) => {
+  if (!REMOTE_ONLY || !req.path.startsWith('/api')) return next();
+  const given = String(req.query.token || req.headers['x-flock-token'] || '');
+  if (isLocal(req) || given === remoteToken) return next();
+  res.status(401).json({ error: 'A token is needed. Open the Flock link from the desktop app.' });
+});
+
+server.on('upgrade', (req, socket, head) => {
+  let pathname = '';
+  let token = '';
+  try {
+    const url = new URL(req.url || '/', 'http://localhost');
+    pathname = url.pathname;
+    token = url.searchParams.get('token') || '';
+  } catch { /* ignore */ }
+  if (pathname !== '/ws') return; // Vite takes its own hot-reload socket.
+  if (REMOTE_ONLY && token !== remoteToken) {
+    socket.destroy();
+    return;
+  }
+  wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+});
+
+wss.on('connection', (ws) => {
+  clients.add(ws);
+  ws.send(JSON.stringify({ type: 'state' } satisfies ServerEvent));
+  ws.on('close', () => clients.delete(ws));
+});
+
+// --- state --------------------------------------------------------------------
+app.get('/api/state', (_req, res) => {
+  res.json(vault.state());
+});
+
+app.patch('/api/settings', (req, res) => {
+  vault.settings = { ...vault.settings, ...req.body };
+  vault.saveSettings();
+  res.json(vault.settings);
+});
+
+app.get('/api/search', (req, res) => {
+  res.json(vault.search(String(req.query.q || '')));
+});
+
+app.get('/api/trash', (_req, res) => res.json(vault.trash()));
+app.post('/api/trash/restore', (req, res) => {
+  const kind = vault.restoreFromTrash(String(req.body?.name || ''));
+  res.json({ ok: Boolean(kind), kind });
+});
+
+app.get('/api/stats', (_req, res) => res.json(vault.stats));
+
+// --- remote -------------------------------------------------------------------
+app.get('/api/remote', async (_req, res) => {
+  const lan = lanAddress();
+  const url = `http://${lan}:${PORT}/?token=${remoteToken}`;
+  const qr = await QRCode.toString(url, { type: 'svg', margin: 1, width: 220, color: { dark: '#111319', light: '#ffffff' } });
+  res.json({ url, token: remoteToken, qr, lan });
+});
+
+function lanAddress(): string {
+  const nets = require('node:os').networkInterfaces() as Record<string, { family: string; address: string; internal: boolean }[]>;
+  for (const list of Object.values(nets)) {
+    for (const net of list || []) {
+      if (net.family === 'IPv4' && !net.internal) return net.address;
+    }
+  }
+  return '127.0.0.1';
+}
+
+// --- projects -----------------------------------------------------------------
+app.post('/api/projects', (req, res) => {
+  const project = vault.createProject(String(req.body?.name || 'Project'), req.body?.folder ? String(req.body.folder) : undefined);
+  res.json(project);
+  emit({ type: 'state' });
+});
+
+app.patch('/api/projects/:id', (req, res) => {
+  const project = vault.project(req.params.id);
+  if (!project) return res.status(404).json({ error: 'not found' });
+  if (typeof req.body?.name === 'string') project.name = req.body.name;
+  if (typeof req.body?.folder === 'string' && req.body.folder) {
+    project.folder = req.body.folder;
+    fs.mkdirSync(project.folder, { recursive: true });
+  }
+  vault.saveProject(project);
+  res.json(project);
+  emit({ type: 'state' });
+});
+
+app.delete('/api/projects/:id', (req, res) => {
+  vault.deleteProject(req.params.id);
+  res.json({ ok: true });
+  emit({ type: 'state' });
+});
+
+app.post('/api/projects/:id/open-editor', (req, res) => {
+  const project = vault.project(req.params.id);
+  if (!project) return res.status(404).json({ error: 'not found' });
+  const editor = vault.settings.editor || 'code';
+  const cmd = editor === 'system' ? 'xdg-open' : editor;
+  try {
+    spawn(cmd, [project.folder], { detached: true, stdio: 'ignore' }).unref();
+    res.json({ ok: true, text: `Opening with ${cmd}.` });
+  } catch {
+    res.json({ ok: false, text: `${cmd} is not installed here. The folder is ${project.folder}.` });
+  }
+});
+
+app.get('/api/projects/:id/files', (req, res) => {
+  const project = vault.project(req.params.id);
+  if (!project) return res.status(404).json({ error: 'not found' });
+  const out: string[] = [];
+  const skip = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.flock', '.venv', '__pycache__']);
+  const walk = (dir: string, depth: number) => {
+    if (out.length > 300 || depth > 4) return;
+    let list: fs.Dirent[] = [];
+    try { list = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+    for (const entry of list) {
+      if (skip.has(entry.name) || entry.name.startsWith('.')) continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full, depth + 1);
+      else out.push(path.relative(project.folder, full));
+    }
+  };
+  walk(project.folder, 0);
+  res.json(out.sort());
+});
+
+app.post('/api/projects/:id/merge', (req, res) => {
+  const project = vault.project(req.params.id);
+  const chat = vault.chat(String(req.body?.chatId || ''));
+  if (!project || !chat?.branch) return res.status(400).json({ ok: false, text: 'No branch to merge.' });
+  const result = mergeBranch(project.folder, chat.branch);
+  res.json(result);
+});
+
+// --- canvases -----------------------------------------------------------------
+app.post('/api/canvases', (req, res) => {
+  const canvas = vault.createCanvas(String(req.body?.projectId || ''), String(req.body?.name || 'Canvas'));
+  res.json(canvas);
+  emit({ type: 'state' });
+});
+
+app.patch('/api/canvases/:id', (req, res) => {
+  const canvas = vault.canvas(req.params.id);
+  if (!canvas) return res.status(404).json({ error: 'not found' });
+  if (typeof req.body?.name === 'string') canvas.name = req.body.name;
+  if (typeof req.body?.wallpaper === 'string') canvas.wallpaper = req.body.wallpaper;
+  if (Array.isArray(req.body?.cards)) canvas.cards = req.body.cards as Canvas['cards'];
+  vault.saveCanvas(canvas);
+  res.json(canvas);
+});
+
+app.delete('/api/canvases/:id', (req, res) => {
+  vault.deleteCanvas(req.params.id);
+  res.json({ ok: true });
+  emit({ type: 'state' });
+});
+
+// --- chats --------------------------------------------------------------------
+app.post('/api/chats', (req, res) => {
+  const projectId = String(req.body?.projectId || '');
+  let chat = vault.createChat(projectId, String(req.body?.title || 'New agent'), {
+    permission: req.body?.permission || 'acceptEdits',
+    model: req.body?.model || 'sonnet',
+    pinAccount: Boolean(req.body?.pinAccount),
+    accountId: req.body?.accountId || null,
+    isConductor: Boolean(req.body?.isConductor),
+  });
+  if (req.body?.ownCopy) chat = applyOwnCopy(chat);
+  res.json(chat);
+  emit({ type: 'state' });
+});
+
+app.patch('/api/chats/:id', (req, res) => {
+  const chat = vault.chat(req.params.id);
+  if (!chat) return res.status(404).json({ error: 'not found' });
+  const body = req.body || {};
+  for (const key of ['title', 'permission', 'model', 'accountId', 'pinAccount', 'autoSwitch', 'bell', 'flowTo', 'maxSteps', 'skills', 'isConductor', 'providerId', 'agent'] as const) {
+    if (body[key] !== undefined) (chat as unknown as Record<string, unknown>)[key] = body[key];
+  }
+  if (body.ownCopy === true && !chat.ownCopy) {
+    const updated = applyOwnCopy(chat);
+    Object.assign(chat, updated);
+  }
+  if (body.queue !== undefined && Array.isArray(body.queue)) chat.queue = body.queue.slice(0, 20);
+  if (body.scheduled !== undefined && Array.isArray(body.scheduled)) chat.scheduled = body.scheduled;
+  vault.saveChat(chat);
+  res.json(chat);
+  emitChat(chat);
+});
+
+function applyOwnCopy(chat: Chat): Chat {
+  const project = vault.project(chat.projectId);
+  if (!project) return chat;
+  const dest = path.join(project.folder, '.flock', 'worktrees', chat.id);
+  const branch = `flock/${chat.id.slice(-6)}`;
+  if (worktreeAdd(project.folder, dest, branch)) {
+    chat.ownCopy = true;
+    chat.worktreePath = dest;
+    chat.branch = branch;
+  } else {
+    chat.ownCopy = false;
+    chat.worktreePath = null;
+    chat.branch = null;
+  }
+  vault.saveChat(chat);
+  return chat;
+}
+
+app.delete('/api/chats/:id', (req, res) => {
+  runner.stop(req.params.id);
+  vault.deleteChat(req.params.id);
+  res.json({ ok: true });
+  emit({ type: 'state' });
+});
+
+app.post('/api/chats/:id/messages', async (req, res) => {
+  const chat = vault.chat(req.params.id);
+  if (!chat) return res.status(404).json({ error: 'not found' });
+  const text = String(req.body?.text || '');
+  const files = Array.isArray(req.body?.files) ? (req.body.files as string[]) : [];
+  res.json({ ok: true, queued: chat.status === 'running' });
+  await runner.send(chat.id, text, files);
+});
+
+app.post('/api/chats/:id/stop', (req, res) => {
+  runner.stop(req.params.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/chats/:id/undo', async (req, res) => {
+  res.json(await runner.undo(req.params.id));
+});
+
+app.post('/api/chats/:id/own-copy', (req, res) => {
+  const chat = vault.chat(req.params.id);
+  if (!chat) return res.status(404).json({ error: 'not found' });
+  if (chat.ownCopy) return res.json({ ok: true, chat });
+  const updated = applyOwnCopy(chat);
+  emitChat(updated);
+  res.json({ ok: updated.ownCopy, chat: updated, text: updated.ownCopy ? 'This chat has its own copy now.' : 'The project folder is not a git repo, so a copy could not be made.' });
+});
+
+function emitChat(chat: Chat): void {
+  emit({ type: 'chat', chat });
+}
+
+// --- accounts -----------------------------------------------------------------
+app.get('/api/accounts', (_req, res) => res.json(vault.accounts.map((a) => ({ ...a, hasToken: Boolean(a.hasToken) }))));
+
+app.post('/api/accounts', (req, res) => {
+  const account = accounts.create({ label: req.body?.label, plan: req.body?.plan, token: req.body?.token });
+  res.json(account);
+});
+
+app.patch('/api/accounts/:id', (req, res) => {
+  const account = accounts.update(req.params.id, req.body || {});
+  if (!account) return res.status(404).json({ error: 'not found' });
+  res.json(account);
+});
+
+app.delete('/api/accounts/:id', (req, res) => {
+  accounts.remove(req.params.id);
+  res.json({ ok: true });
+});
+
+app.post('/api/accounts/reorder', (req, res) => {
+  accounts.reorder(Array.isArray(req.body?.ids) ? req.body.ids : []);
+  res.json(accounts.list());
+});
+
+app.post('/api/accounts/:id/login', async (req, res) => {
+  res.json(await accounts.login(req.params.id));
+});
+
+app.post('/api/accounts/:id/token', (req, res) => {
+  const account = accounts.get(req.params.id);
+  if (!account) return res.status(404).json({ error: 'not found' });
+  accounts.setToken(account, String(req.body?.token || ''));
+  res.json({ ok: true, state: account.state });
+});
+
+app.post('/api/accounts/:id/test', async (req, res) => {
+  res.json(await accounts.test(req.params.id));
+});
+
+app.post('/api/accounts/:id/resume', (req, res) => {
+  const account = accounts.update(req.params.id, { state: 'ready', resetAt: null, lastError: null });
+  res.json(account);
+});
+
+app.get('/api/accounts/:id/env', (req, res) => {
+  const account = accounts.get(req.params.id);
+  if (!account) return res.status(404).json({ error: 'not found' });
+  res.json({
+    CLAUDE_CONFIG_DIR: account.configDir,
+    hint: `CLAUDE_CONFIG_DIR=${account.configDir} claude`,
+    hasCredential: accounts.hasCredential(account),
+  });
+});
+
+// --- providers (custom OpenAI-compatible models) ------------------------------
+app.get('/api/providers', (_req, res) => res.json(vault.providers.map((p) => ({ ...p, hasKey: providerHasKey(p.id) }))));
+
+app.post('/api/providers', (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  const baseUrl = String(req.body?.baseUrl || '').trim();
+  const model = String(req.body?.model || '').trim();
+  if (!name || !baseUrl || !model) return res.status(400).json({ error: 'A name, a base URL and a model are needed.' });
+  const provider = { id: newId('prov'), name, kind: 'openai' as const, baseUrl, model, hasKey: false, createdAt: now() };
+  vault.providers.push(provider);
+  vault.saveProviders();
+  if (req.body?.apiKey) setProviderKey(provider.id, String(req.body.apiKey));
+  res.json({ ...provider, hasKey: Boolean(req.body?.apiKey) });
+  emit({ type: 'state' });
+});
+
+app.patch('/api/providers/:id', (req, res) => {
+  const provider = vault.providers.find((p) => p.id === req.params.id);
+  if (!provider) return res.status(404).json({ error: 'not found' });
+  if (typeof req.body?.name === 'string') provider.name = req.body.name;
+  if (typeof req.body?.baseUrl === 'string') provider.baseUrl = req.body.baseUrl;
+  if (typeof req.body?.model === 'string') provider.model = req.body.model;
+  if (typeof req.body?.apiKey === 'string' && req.body.apiKey) setProviderKey(provider.id, req.body.apiKey);
+  vault.saveProviders();
+  res.json(provider);
+  emit({ type: 'state' });
+});
+
+app.delete('/api/providers/:id', (req, res) => {
+  vault.providers = vault.providers.filter((p) => p.id !== req.params.id);
+  vault.saveProviders();
+  for (const chat of vault.chats) if (chat.providerId === req.params.id) chat.providerId = null;
+  res.json({ ok: true });
+  emit({ type: 'state' });
+});
+
+app.post('/api/providers/:id/test', async (req, res) => {
+  const provider = vault.providers.find((p) => p.id === req.params.id);
+  if (!provider) return res.status(404).json({ error: 'not found' });
+  try {
+    const { providerKey } = await import('./vault');
+    const url = provider.baseUrl.replace(/\/+$/, '');
+    const endpoint = url.endsWith('/chat/completions') ? url : `${url}/chat/completions`;
+    const key = providerKey(provider.id);
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(key ? { authorization: `Bearer ${key}` } : {}) },
+      body: JSON.stringify({ model: provider.model, messages: [{ role: 'user', content: 'Reply with exactly: OK' }], max_tokens: 8 }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    const text = await response.text();
+    res.json({ ok: response.ok, text: `${response.status} ${text.slice(0, 300)}` });
+  } catch (err) {
+    res.json({ ok: false, text: String(err) });
+  }
+});
+
+// --- notes --------------------------------------------------------------------
+app.post('/api/notes', (req, res) => {
+  const note = vault.createNote(String(req.body?.title || 'Note'), String(req.body?.body || ''));
+  res.json(note);
+  emit({ type: 'state' });
+});
+
+app.patch('/api/notes/:id', (req, res) => {
+  const note = vault.notes.find((n) => n.id === req.params.id);
+  if (!note) return res.status(404).json({ error: 'not found' });
+  if (typeof req.body?.title === 'string') note.title = req.body.title;
+  if (typeof req.body?.body === 'string') note.body = req.body.body;
+  vault.saveNote(note);
+  res.json(note);
+  emit({ type: 'state' });
+});
+
+app.delete('/api/notes/:id', (req, res) => {
+  vault.deleteNote(req.params.id);
+  res.json({ ok: true });
+  emit({ type: 'state' });
+});
+
+// --- cards --------------------------------------------------------------------
+app.post('/api/cards', (req, res) => {
+  const card = vault.createCard(String(req.body?.title || 'Card'), String(req.body?.html || ''));
+  res.json(card);
+  emit({ type: 'state' });
+});
+
+app.get('/api/cards/:id/html', (req, res) => {
+  res.type('html').send(vault.cardHtml(req.params.id));
+});
+
+app.patch('/api/cards/:id', (req, res) => {
+  const card = vault.cards.find((c) => c.id === req.params.id);
+  if (!card) return res.status(404).json({ error: 'not found' });
+  if (typeof req.body?.title === 'string') card.title = req.body.title;
+  if (typeof req.body?.html === 'string') vault.setCardHtml(card, req.body.html);
+  else vault.saveCard(card);
+  res.json(card);
+  emit({ type: 'state' });
+});
+
+app.delete('/api/cards/:id', (req, res) => {
+  vault.deleteCard(req.params.id);
+  res.json({ ok: true });
+  emit({ type: 'state' });
+});
+
+app.get('/api/cards/:id/data', (req, res) => {
+  const card = vault.cards.find((c) => c.id === req.params.id);
+  if (!card) return res.status(404).json({ error: 'not found' });
+  if (req.query.key) return res.json({ key: String(req.query.key), value: card.data[String(req.query.key)] ?? null });
+  res.json(card.data);
+});
+
+app.post('/api/cards/:id/data', (req, res) => {
+  const card = vault.cards.find((c) => c.id === req.params.id);
+  if (!card) return res.status(404).json({ error: 'not found' });
+  const key = String(req.body?.key || '');
+  if (!key) return res.status(400).json({ error: 'a key is needed' });
+  card.data[key] = String(req.body?.value ?? '');
+  vault.saveCard(card);
+  res.json({ ok: true });
+});
+
+// --- skills -------------------------------------------------------------------
+app.get('/api/skills', (_req, res) => res.json(vault.skills()));
+app.get('/api/skills/:name', (req, res) => res.json({ name: req.params.name, body: vault.skillBody(req.params.name) }));
+app.post('/api/skills', (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  if (!name) return res.status(400).json({ error: 'a name is needed' });
+  vault.writeSkill(name, String(req.body?.body || ''));
+  res.json({ ok: true, skills: vault.skills() });
+  emit({ type: 'state' });
+});
+
+// --- terminal / exec ----------------------------------------------------------
+app.post('/api/exec', (req, res) => {
+  const project = vault.project(String(req.body?.projectId || ''));
+  if (!project) return res.status(404).json({ error: 'not found' });
+  const cmd = String(req.body?.cmd || '').trim();
+  if (!cmd) return res.status(400).json({ error: 'a command is needed' });
+  if (cmd.length > 4000) return res.status(400).json({ error: 'command is too long' });
+  const runId = newId('run');
+  res.json({ runId });
+
+  const child = spawn('bash', ['-lc', cmd], { cwd: project.folder, env: process.env });
+  const push = (chunk: string) => emit({ type: 'term', runId, chunk, done: false });
+  child.stdout.on('data', (c: Buffer) => push(c.toString()));
+  child.stderr.on('data', (c: Buffer) => push(c.toString()));
+  child.on('error', (err) => {
+    emit({ type: 'term', runId, chunk: `\n${err.message}\n`, done: true, code: -1 });
+  });
+  child.on('close', (code) => emit({ type: 'term', runId, chunk: '', done: true, code: code ?? -1 }));
+  setTimeout(() => {
+    try { child.kill('SIGKILL'); } catch { /* ignore */ }
+  }, 120_000);
+});
+
+// --- focuses ------------------------------------------------------------------
+app.post('/api/focuses', (req, res) => {
+  const focus = {
+    id: newId('focus'),
+    name: String(req.body?.name || 'Focus'),
+    projectId: String(req.body?.projectId || ''),
+    canvasId: String(req.body?.canvasId || ''),
+    cardIds: Array.isArray(req.body?.cardIds) ? (req.body.cardIds as string[]) : [],
+    layout: (req.body?.layout || 'strip') as 'stage' | 'strip' | 'wall',
+  };
+  vault.focuses.push(focus);
+  vault.saveFocuses();
+  res.json(focus);
+  emit({ type: 'state' });
+});
+
+app.delete('/api/focuses/:id', (req, res) => {
+  vault.focuses = vault.focuses.filter((f) => f.id !== req.params.id);
+  vault.saveFocuses();
+  res.json({ ok: true });
+  emit({ type: 'state' });
+});
+
+// --- timers -------------------------------------------------------------------
+setInterval(() => {
+  accounts.tick();
+  for (const chat of vault.chats) {
+    if (!chat.scheduled.length) continue;
+    const due = chat.scheduled.filter((s) => s.at <= now());
+    if (!due.length) continue;
+    chat.scheduled = chat.scheduled.filter((s) => s.at > now());
+    vault.saveChat(chat);
+    emitChat(chat);
+    for (const item of due) void runner.send(chat.id, item.text);
+  }
+}, 10_000);
+
+setInterval(() => vault.sweepTrash(), 60 * 60 * 1000);
+
+// --- client -------------------------------------------------------------------
+async function start(): Promise<void> {
+  if (process.env.NODE_ENV === 'production') {
+    const dist = path.join(process.cwd(), 'dist');
+    if (fs.existsSync(dist)) {
+      app.use(express.static(dist));
+      app.get('*', (_req, res) => res.sendFile(path.join(dist, 'index.html')));
+    }
+  } else {
+    const { createServer } = await import('vite');
+    const vite = await createServer({
+      server: { middlewareMode: true, hmr: { server } },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  }
+
+  server.listen(PORT, HOST, () => {
+    console.log(`Flock on http://${HOST}:${PORT}  (runner: ${process.env.FLOCK_RUNNER || 'auto'}, vault: ${vault.root})`);
+    console.log(`Accounts: ${vault.accounts.length}  Projects: ${vault.projects.length}  Git snapshots: ${hasGit() ? 'on' : 'off (git not found)'}`);
+    if (REMOTE_ONLY) console.log(`Remote control link: http://${lanAddress()}:${PORT}/?token=${remoteToken}`);
+    void ACCOUNTS_DIR;
+    void now;
+  });
+}
+
+void start();

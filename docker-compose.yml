@@ -1,0 +1,19 @@
+services:
+  flock:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      # Set a password before you open this to the internet.
+      FLOCK_PASSWORD: ${FLOCK_PASSWORD:-changeme}
+      # Keep every write in a small SQLite database as well as in files.
+      FLOCK_STORE: ${FLOCK_STORE:-sqlite}
+      FLOCK_RUNNER: ${FLOCK_RUNNER:-demo}
+    volumes:
+      - flock-data:/data
+      # Put your code here, then use it as a project folder in the app.
+      - ./workspaces:/data/vault/../workspaces
+    restart: unless-stopped
+
+volumes:
+  flock-data:

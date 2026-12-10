@@ -1,0 +1,7 @@
+node_modules/
+dist/
+vault/
+workspaces/
+shots/
+*.log
+.DS_Store

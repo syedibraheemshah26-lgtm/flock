@@ -1,0 +1,693 @@
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { Chat, ChatMessage, ServerEvent, Step, Usage } from '../shared/types';
+import { parseLimit, type AccountStack } from './accounts';
+import { conductorBrief, parseActions, runActions } from './conductor';
+import { digestChat, runDemoTurn, truncate } from './demo';
+import { restore, snapshot } from './git';
+import { hasClaudeCli, newId, now, providerKey, type Vault } from './vault';
+import { runOpenAiTurn } from './openai';
+
+interface TurnRun {
+  child?: ChildProcessWithoutNullStreams;
+  stopped: boolean;
+}
+
+const TOOL_KIND: Record<string, Step['kind']> = {
+  Read: 'read',
+  NotebookRead: 'read',
+  Write: 'write',
+  Edit: 'edit',
+  MultiEdit: 'edit',
+  NotebookEdit: 'edit',
+  Bash: 'bash',
+  BashOutput: 'bash',
+  KillShell: 'bash',
+  Grep: 'search',
+  Glob: 'search',
+  WebSearch: 'search',
+  WebFetch: 'search',
+  Task: 'subagent',
+  Agent: 'subagent',
+  TodoWrite: 'todo',
+};
+
+function labelFor(name: string, input: Record<string, unknown>): string {
+  const p = typeof input.file_path === 'string' ? input.file_path : typeof input.path === 'string' ? input.path : '';
+  const short = p ? path.basename(p) : '';
+  switch (name) {
+    case 'Read': return `Read ${short || p}`;
+    case 'Write': return `Write ${short || p}`;
+    case 'Edit':
+    case 'MultiEdit': return `Edit ${short || p}`;
+    case 'Bash': return `$ ${truncate(String(input.command || ''), 80)}`;
+    case 'Grep': return `Search ${truncate(String(input.pattern || ''), 60)}`;
+    case 'Glob': return `Find ${truncate(String(input.pattern || ''), 60)}`;
+    case 'WebFetch': return `Fetch ${truncate(String(input.url || ''), 60)}`;
+    case 'WebSearch': return `Web search ${truncate(String(input.query || ''), 60)}`;
+    case 'Task':
+    case 'Agent': return `Subagent: ${truncate(String(input.description || input.subagent_type || 'task'), 60)}`;
+    case 'TodoWrite': return `Plan · ${Array.isArray(input.todos) ? input.todos.length : 0} steps`;
+    case 'NotebookEdit': return `Edit notebook ${short}`;
+    default: return name;
+  }
+}
+
+function detailFor(name: string, input: Record<string, unknown>): string {
+  if (name === 'Bash') return String(input.command || '');
+  if (name === 'Read' || name === 'Write' || name === 'Edit') return String(input.file_path || input.path || '');
+  if (name === 'Grep' || name === 'Glob') return JSON.stringify(input);
+  try {
+    return truncate(JSON.stringify(input), 400);
+  } catch {
+    return '';
+  }
+}
+
+function textOf(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((c) => (c && typeof c === 'object' && 'text' in c ? String((c as { text: unknown }).text) : ''))
+      .join('\n');
+  }
+  return '';
+}
+
+export class Runner {
+  private runs = new Map<string, TurnRun>();
+  private streams = new Map<string, { message: ChatMessage; timer: NodeJS.Timeout | null }>();
+
+  constructor(
+    private vault: Vault,
+    private accounts: AccountStack,
+    private emit: (event: ServerEvent) => void,
+  ) {}
+
+  isRunning(chatId: string): boolean { return this.runs.has(chatId); }
+
+  workdir(chat: Chat): string {
+    const project = this.vault.project(chat.projectId);
+    if (chat.ownCopy && chat.worktreePath) return chat.worktreePath;
+    return project?.folder || process.cwd();
+  }
+
+  emitChat(chat: Chat): void {
+    this.emit({ type: 'chat', chat });
+  }
+
+  private streamMessage(chat: Chat, message: ChatMessage, force = false): void {
+    const key = `${chat.id}:${message.id}`;
+    const entry = this.streams.get(key);
+    chat.updatedAt = now();
+    if (!entry) {
+      this.emit({ type: 'stream', chatId: chat.id, message });
+      return;
+    }
+    if (force) {
+      if (entry.timer) clearTimeout(entry.timer);
+      entry.timer = null;
+      this.emit({ type: 'stream', chatId: chat.id, message });
+      return;
+    }
+    if (entry.timer) return;
+    entry.timer = setTimeout(() => {
+      entry.timer = null;
+      this.emit({ type: 'stream', chatId: chat.id, message });
+    }, 60);
+  }
+
+  // --- public API ------------------------------------------------------------
+  async send(chatId: string, text: string, files: string[] = []): Promise<void> {
+    const chat = this.vault.chat(chatId);
+    if (!chat) return;
+    const clean = text.trim();
+    if (!clean && files.length === 0) return;
+
+    if (chat.status === 'running') {
+      chat.queue.push(clean);
+      this.vault.saveChat(chat);
+      this.emitChat(chat);
+      return;
+    }
+
+    const userMessage: ChatMessage = {
+      id: newId('msg'),
+      role: 'user',
+      text: clean,
+      at: now(),
+      status: 'done',
+      attachments: files,
+    };
+    chat.messages.push(userMessage);
+    if (chat.title === 'New agent' || chat.title === 'First agent' || chat.title === 'Second agent') {
+      chat.title = truncate(clean.replace(/\s+/g, ' '), 48) || chat.title;
+    }
+    this.vault.saveChat(chat);
+    this.emitChat(chat);
+    await this.turn(chat, clean, files);
+  }
+
+  stop(chatId: string): void {
+    const run = this.runs.get(chatId);
+    if (!run) return;
+    run.stopped = true;
+    try { run.child?.kill('SIGTERM'); } catch { /* ignore */ }
+    setTimeout(() => {
+      try { run.child?.kill('SIGKILL'); } catch { /* ignore */ }
+    }, 2000);
+    const chat = this.vault.chat(chatId);
+    if (chat) {
+      const last = [...chat.messages].reverse().find((m) => m.status === 'running');
+      if (last) {
+        last.status = 'stopped';
+        last.text = last.text || '';
+      }
+      chat.status = 'idle';
+      this.vault.saveChat(chat);
+      this.emitChat(chat);
+    }
+  }
+
+  // --- one turn --------------------------------------------------------------
+  private async turn(chat: Chat, text: string, files: string[]): Promise<void> {
+    const workdir = this.workdir(chat);
+    fs.mkdirSync(workdir, { recursive: true });
+
+    chat.status = 'running';
+    chat.lastError = null;
+    this.vault.saveChat(chat);
+    this.emitChat(chat);
+
+    const preSha = snapshot(workdir, `before turn on ${chat.title}`);
+
+    // A chat on a custom OpenAI-compatible model does not use the Claude accounts.
+    const provider = chat.providerId ? this.vault.providers.find((p) => p.id === chat.providerId) : undefined;
+    if (provider) {
+      await this.providerTurn(chat, provider, text, files, preSha, workdir);
+      return;
+    }
+
+    const candidates = this.accounts.candidates(chat);
+    if (candidates.length === 0) {
+      const why = this.accounts.diagnose(chat);
+      const msg: ChatMessage = { id: newId('msg'), role: 'system', text: why, at: now(), status: 'error' };
+      chat.messages.push(msg);
+      chat.status = 'idle';
+      chat.lastError = why;
+      this.vault.saveChat(chat);
+      this.emitChat(chat);
+      this.finish(chat, false);
+      return;
+    }
+
+    let prompt = this.buildPrompt(chat, text, files);
+    let switchedFrom: string | null = null;
+    let gotReply = false;
+
+    for (let attempt = 0; attempt < candidates.length; attempt += 1) {
+      const account = candidates[attempt];
+      const freshSession = attempt > 0 || this.countDoneTurns(chat) === 0;
+      if (attempt > 0) {
+        // A different account cannot resume the old session id.
+        chat.sessionId = crypto.randomUUID();
+        prompt = `${digestChat(chat)}\n\n---\n\nContinue the work. The last request was:\n\n${text}`;
+        switchedFrom = chat.accountId || switchedFrom;
+        chat.accountId = account.id;
+        this.vault.saveChat(chat);
+        this.emitChat(chat);
+      }
+
+      const message: ChatMessage = {
+        id: newId('msg'),
+        role: 'assistant',
+        text: '',
+        at: now(),
+        status: 'running',
+        steps: [],
+        accountId: account.id,
+        accountLabel: account.label,
+        model: chat.model,
+        turnGit: preSha,
+        switchedFromAccountId: switchedFrom || undefined,
+      };
+      chat.messages.push(message);
+      this.streams.set(`${chat.id}:${message.id}`, { message, timer: null });
+      this.vault.saveChat(chat);
+      this.emitChat(chat);
+
+      const result = await this.execTurn(chat, account, prompt, message, workdir, freshSession);
+
+      if (result.limit) {
+        this.streams.delete(`${chat.id}:${message.id}`);
+        message.status = 'limit';
+        message.error = result.error || 'Usage limit reached.';
+        this.accounts.markLimited(account, message.error, result.resetAt);
+        chat.accountId = account.id;
+        this.vault.saveChat(chat);
+        this.emitChat(chat);
+
+        const next = this.accounts.candidates(chat).filter((a) => a.id !== account.id);
+        if (!chat.autoSwitch || next.length === 0) {
+          chat.status = 'idle';
+          chat.lastError = next.length === 0 ? this.accounts.diagnose(chat) : 'Limit reached and auto-switch is off.';
+          this.vault.saveChat(chat);
+          this.emitChat(chat);
+          this.emit({
+            type: 'notice',
+            level: 'warn',
+            text: next.length === 0
+              ? `${account.label} hit its limit. ${this.accounts.diagnose(chat)}`
+              : `${account.label} hit its limit. Auto-switch is off for this chat.`,
+          });
+          this.finish(chat, false);
+          return;
+        }
+        this.emit({ type: 'notice', level: 'warn', text: `${account.label} hit its limit. Switching to ${next[0].label} and carrying on.` });
+        continue;
+      }
+
+      this.streams.delete(`${chat.id}:${message.id}`);
+
+      if (result.ok) {
+        message.status = 'done';
+        message.postGit = snapshot(workdir, `after turn on ${chat.title}`);
+        message.usage = result.usage;
+        message.accountLabel = account.label;
+        chat.accountId = account.id;
+        gotReply = true;
+        this.accounts.markUsed(account, result.usage);
+        this.vault.bumpStats(result.usage, result.lines);
+        this.vault.saveChat(chat);
+        this.emitChat(chat);
+        break;
+      }
+
+      // Not a limit: report the error and stop.
+      message.status = 'error';
+      message.error = result.error || 'The agent stopped with an error.';
+      chat.lastError = message.error;
+      if (/not logged in|invalid api key|unauthori[sz]ed|please run \/login|oauth/i.test(message.error)) {
+        this.accounts.markNeedsLogin(account, message.error);
+      }
+      chat.status = 'idle';
+      this.vault.saveChat(chat);
+      this.emitChat(chat);
+      this.finish(chat, false);
+      return;
+    }
+
+    chat.status = 'idle';
+    this.vault.saveChat(chat);
+    this.emitChat(chat);
+
+    if (gotReply) {
+      await this.afterTurn(chat);
+      this.finish(chat, true);
+    } else {
+      this.finish(chat, false);
+    }
+  }
+
+  /** One turn on a custom OpenAI-compatible provider. */
+  private async providerTurn(
+    chat: Chat,
+    provider: { id: string; name: string; baseUrl: string; model: string },
+    text: string,
+    files: string[],
+    preSha: string | null,
+    workdir: string,
+  ): Promise<void> {
+    const message: ChatMessage = {
+      id: newId('msg'),
+      role: 'assistant',
+      text: '',
+      at: now(),
+      status: 'running',
+      steps: [],
+      accountLabel: provider.name,
+      model: provider.model,
+      turnGit: preSha,
+    };
+    chat.messages.push(message);
+    this.streams.set(`${chat.id}:${message.id}`, { message, timer: null });
+    this.vault.saveChat(chat);
+    this.emitChat(chat);
+
+    const run: TurnRun = { stopped: false };
+    this.runs.set(chat.id, run);
+    const history = chat.messages
+      .filter((m) => m.id !== message.id && (m.role === 'user' || m.role === 'assistant') && (m.text || '').trim())
+      .slice(-12)
+      .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.text }));
+
+    const result = await runOpenAiTurn({
+      baseUrl: provider.baseUrl,
+      apiKey: providerKey(provider.id),
+      model: provider.model,
+      workdir,
+      permission: chat.permission,
+      prompt: this.buildPrompt(chat, text, files),
+      history,
+      maxSteps: chat.maxSteps,
+      onText: (chunk) => {
+        message.text += chunk;
+        this.streamMessage(chat, message);
+      },
+      onStep: (step) => {
+        message.steps = [...(message.steps || []), step];
+        this.streamMessage(chat, message, true);
+      },
+      onStepOutput: (id, output, ok) => {
+        const step = (message.steps || []).find((s) => s.id === id);
+        if (step) {
+          step.output = output;
+          step.ok = ok;
+        }
+        this.streamMessage(chat, message, true);
+      },
+      shouldStop: () => Boolean(this.runs.get(chat.id)?.stopped),
+    });
+
+    this.runs.delete(chat.id);
+    this.streams.delete(`${chat.id}:${message.id}`);
+
+    if (result.ok) {
+      message.status = 'done';
+      message.postGit = snapshot(workdir, `after turn on ${chat.title}`);
+      message.usage = result.usage;
+      this.vault.bumpStats(result.usage, result.lines);
+      chat.status = 'idle';
+      this.vault.saveChat(chat);
+      this.emitChat(chat);
+      await this.afterTurn(chat);
+      this.finish(chat, true);
+      return;
+    }
+
+    message.status = result.limit ? 'limit' : 'error';
+    message.error = result.error || 'The provider stopped with an error.';
+    chat.status = 'idle';
+    chat.lastError = message.error;
+    this.vault.saveChat(chat);
+    this.emitChat(chat);
+    if (result.limit) {
+      this.emit({ type: 'notice', level: 'warn', text: `${provider.name} is rate limited or out of credit. Pick another model in the composer.` });
+    }
+    this.finish(chat, false);
+  }
+
+  private countDoneTurns(chat: Chat): number {
+    return chat.messages.filter((m) => m.role === 'assistant' && m.status === 'done').length;
+  }
+
+  private buildPrompt(chat: Chat, text: string, files: string[]): string {
+    const bits: string[] = [];
+    if (chat.isConductor) bits.push(conductorBrief(this.vault, chat));
+    for (const skill of chat.skills) {
+      const body = this.vault.skillBody(skill);
+      if (body) bits.push(`# Skill: ${skill}\n\n${body}`);
+    }
+    if (files.length) bits.push(`# Files the user attached\n\n${files.join('\n')}`);
+    bits.push(text);
+    return bits.join('\n\n---\n\n');
+  }
+
+  // --- after a turn: queue, flows, conductor, bell ---------------------------
+  private async afterTurn(chat: Chat): Promise<void> {
+    if (chat.isConductor) {
+      const last = [...chat.messages].reverse().find((m) => m.role === 'assistant' && m.status === 'done');
+      const actions = last ? parseActions(last.text) : [];
+      if (actions.length) {
+        const results = await runActions(this.vault, this, chat, actions);
+        chat.messages.push({
+          id: newId('msg'),
+          role: 'system',
+          text: results.join('\n'),
+          at: now(),
+          status: 'done',
+        });
+        this.vault.saveChat(chat);
+        this.emitChat(chat);
+      }
+    }
+
+    if (chat.flowTo) {
+      const next = this.vault.chat(chat.flowTo);
+      const last = [...chat.messages].reverse().find((m) => m.role === 'assistant' && m.status === 'done');
+      if (next && last) {
+        const payload = `From "${chat.title}":\n\n${last.text}`;
+        if (next.status === 'running') next.queue.push(payload);
+        else this.vault.saveChat(next);
+        this.vault.saveChat(next);
+        this.emitChat(next);
+        if (next.status !== 'running') void this.send(next.id, payload);
+      }
+    }
+
+    if (chat.queue.length) {
+      const nextText = chat.queue.shift()!;
+      this.vault.saveChat(chat);
+      this.emitChat(chat);
+      void this.send(chat.id, nextText);
+    }
+  }
+
+  private finish(chat: Chat, ok: boolean): void {
+    if (chat.bell && ok) {
+      this.emit({ type: 'notice', text: `${chat.title} is done.`, level: 'info' });
+    }
+  }
+
+  // --- one agent process -----------------------------------------------------
+  private async execTurn(
+    chat: Chat,
+    account: { id: string; label: string; configDir: string },
+    prompt: string,
+    message: ChatMessage,
+    workdir: string,
+    freshSession: boolean,
+  ): Promise<{ ok: boolean; limit: boolean; error?: string; resetAt: number | null; usage: Usage; lines: number }> {
+    const demo = process.env.FLOCK_RUNNER === 'demo' || !hasClaudeCli();
+    if (demo) {
+      // Test seam: FLOCK_DEMO_LIMIT=<account label> makes that account report a limit.
+      if (process.env.FLOCK_DEMO_LIMIT && process.env.FLOCK_DEMO_LIMIT === account.label) {
+        return { ok: false, limit: true, error: '5-hour limit reached · resets in 30 minutes', resetAt: now() + 30 * 60_000, usage: { inputTokens: 0, outputTokens: 0 }, lines: 0 };
+      }
+      let stopped = false;
+      const run: TurnRun = { stopped: false };
+      this.runs.set(chat.id, run);
+      const result = await runDemoTurn({
+        prompt,
+        workdir,
+        chatTitle: chat.title,
+        accountLabel: account.label,
+        isConductor: chat.isConductor,
+        onText: (chunk) => {
+          message.text += chunk;
+          this.streamMessage(chat, message);
+        },
+        onStep: (step) => {
+          message.steps = [...(message.steps || []), step];
+          this.streamMessage(chat, message, true);
+        },
+        onStepOutput: (id, output) => {
+          const step = (message.steps || []).find((s) => s.id === id);
+          if (step) step.output = output;
+          this.streamMessage(chat, message, true);
+        },
+        shouldStop: () => {
+          stopped = run.stopped;
+          return stopped || !!this.runs.get(chat.id)?.stopped;
+        },
+      });
+      this.runs.delete(chat.id);
+      if (stopped) return { ok: false, limit: false, error: 'Stopped by you.', resetAt: null, usage: { inputTokens: 0, outputTokens: 0 }, lines: 0 };
+      return { ok: result.ok, limit: false, usage: result.usage, lines: result.lines, resetAt: null };
+    }
+
+    return new Promise((resolve) => {
+      const args = ['-p', '--output-format', 'stream-json', '--verbose', '--model', chat.model];
+      if (chat.permission === 'bypass') args.push('--dangerously-skip-permissions');
+      else args.push('--permission-mode', chat.permission === 'default' ? 'default' : chat.permission);
+      if (freshSession) args.push('--session-id', chat.sessionId);
+      else args.push('--resume', chat.sessionId);
+
+      const env = this.accounts.env(account as never);
+      const child = spawn('claude', args, { cwd: workdir, env });
+      const run: TurnRun = { child, stopped: false };
+      this.runs.set(chat.id, run);
+
+      let buffer = '';
+      let stderr = '';
+      let usage: Usage = { inputTokens: 0, outputTokens: 0 };
+      let lines = 0;
+      let toolIndex = new Map<string, Step>();
+      let resultText = '';
+      let isError = false;
+      let subtype = '';
+
+      const addStep = (step: Step) => {
+        message.steps = [...(message.steps || []), step];
+        this.streamMessage(chat, message, true);
+        if ((message.steps || []).length > chat.maxSteps) {
+          message.error = `Stopped after ${chat.maxSteps} steps (the step budget for this chat).`;
+          run.stopped = true;
+          try { child.kill('SIGTERM'); } catch { /* ignore */ }
+        }
+      };
+
+      const handle = (event: Record<string, unknown>) => {
+        const type = String(event.type || '');
+        if (type === 'system' && event.subtype === 'init') {
+          if (typeof event.session_id === 'string') chat.sessionId = event.session_id;
+          return;
+        }
+        if (type === 'assistant') {
+          const msg = event.message as { content?: unknown; usage?: Record<string, number>; model?: string } | undefined;
+          if (msg?.usage) {
+            usage = {
+              inputTokens: usage.inputTokens + (msg.usage.input_tokens || 0),
+              outputTokens: usage.outputTokens + (msg.usage.output_tokens || 0),
+              cacheReadTokens: (usage.cacheReadTokens || 0) + (msg.usage.cache_read_input_tokens || 0),
+            };
+          }
+          if (msg?.model) message.model = msg.model;
+          const blocks = Array.isArray(msg?.content) ? (msg!.content as Record<string, unknown>[]) : [];
+          for (const block of blocks) {
+            if (block.type === 'text' && typeof block.text === 'string') {
+              message.text += (message.text ? '\n\n' : '') + block.text;
+              this.streamMessage(chat, message);
+            } else if (block.type === 'tool_use') {
+              const name = String(block.name || 'tool');
+              const input = (block.input || {}) as Record<string, unknown>;
+              const step: Step = {
+                id: String(block.id || newId('step')),
+                kind: TOOL_KIND[name] || 'think',
+                label: labelFor(name, input),
+                detail: detailFor(name, input),
+                at: now(),
+                ok: true,
+              };
+              if (name === 'Write' && typeof input.content === 'string') lines += input.content.split('\n').length;
+              if (name === 'Edit' && typeof input.new_string === 'string') lines += input.new_string.split('\n').length;
+              toolIndex.set(step.id, step);
+              addStep(step);
+            } else if (block.type === 'thinking') {
+              const step: Step = { id: newId('step'), kind: 'think', label: 'Thinking', detail: truncate(String(block.thinking || ''), 300), at: now(), ok: true };
+              addStep(step);
+            }
+          }
+          return;
+        }
+        if (type === 'user') {
+          const msg = event.message as { content?: unknown } | undefined;
+          const blocks = Array.isArray(msg?.content) ? (msg!.content as Record<string, unknown>[]) : [];
+          for (const block of blocks) {
+            if (block.type !== 'tool_result') continue;
+            const target = toolIndex.get(String(block.tool_use_id || ''));
+            const output = textOf(block.content);
+            if (target) {
+              target.output = truncate(output, 4000);
+              target.ok = !block.is_error;
+              this.streamMessage(chat, message, true);
+            }
+          }
+          return;
+        }
+        if (type === 'result') {
+          subtype = String(event.subtype || '');
+          isError = Boolean(event.is_error) || subtype.startsWith('error');
+          resultText = String(event.result || '');
+          const u = event.usage as Record<string, number> | undefined;
+          if (u) {
+            usage = {
+              inputTokens: u.input_tokens || usage.inputTokens,
+              outputTokens: u.output_tokens || usage.outputTokens,
+              cacheReadTokens: u.cache_read_input_tokens || usage.cacheReadTokens,
+              costUsd: typeof event.total_cost_usd === 'number' ? event.total_cost_usd : undefined,
+            };
+          }
+        }
+      };
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        buffer += chunk.toString();
+        let idx = buffer.indexOf('\n');
+        while (idx >= 0) {
+          const line = buffer.slice(0, idx).trim();
+          buffer = buffer.slice(idx + 1);
+          if (line) {
+            try {
+              handle(JSON.parse(line) as Record<string, unknown>);
+            } catch {
+              message.text += line;
+              this.streamMessage(chat, message);
+            }
+          }
+          idx = buffer.indexOf('\n');
+        }
+      });
+
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr = truncate(stderr + chunk.toString(), 4000);
+      });
+
+      child.on('error', (err) => {
+        this.runs.delete(chat.id);
+        resolve({ ok: false, limit: false, error: `Could not start Claude: ${err.message}`, resetAt: null, usage, lines });
+      });
+
+      child.stdin.write(prompt);
+      child.stdin.end();
+
+      child.on('close', (code) => {
+        this.runs.delete(chat.id);
+        const haystack = `${resultText}\n${stderr}\n${message.text}`;
+        const limit = parseLimit(`${resultText}\n${stderr}`);
+
+        if (run.stopped) {
+          resolve({ ok: false, limit: false, error: message.error || 'Stopped.', resetAt: null, usage, lines });
+          return;
+        }
+        if (limit.limited) {
+          resolve({ ok: false, limit: true, error: limit.reason, resetAt: limit.resetAt, usage, lines });
+          return;
+        }
+        if (code === 0 && !isError) {
+          // The CLI sometimes only reports the error text in the result body.
+          if (/session|no conversation found/i.test(resultText) && !freshSession) {
+            resolve({ ok: false, limit: false, error: 'That Claude session was gone, so the next turn starts a new one.', resetAt: null, usage, lines });
+            return;
+          }
+          resolve({ ok: true, limit: false, resetAt: null, usage, lines });
+          return;
+        }
+        const errText = (resultText || stderr || message.text || `Claude exited with code ${code}`).slice(-1200);
+        resolve({ ok: false, limit: false, error: errText, resetAt: null, usage, lines });
+      });
+    });
+  }
+
+  // --- undo ------------------------------------------------------------------
+  async undo(chatId: string): Promise<{ ok: boolean; text: string }> {
+    const chat = this.vault.chat(chatId);
+    if (!chat) return { ok: false, text: 'Unknown chat.' };
+    const withGit = [...chat.messages].reverse().find((m) => m.role === 'assistant' && m.turnGit);
+    if (!withGit?.turnGit) return { ok: false, text: 'Nothing to undo yet.' };
+    const ok = restore(this.workdir(chat), withGit.turnGit, withGit.postGit);
+    if (!ok) return { ok: false, text: 'Could not restore the files. Is git installed?' };
+    chat.messages.push({
+      id: newId('msg'),
+      role: 'system',
+      text: `Undid the turn that started at ${new Date(withGit.at).toLocaleTimeString()}. Every file it changed is back.`,
+      at: now(),
+      status: 'done',
+    });
+    for (const m of chat.messages) if (m.role === 'assistant' && m.turnGit === withGit.turnGit) m.turnGit = null;
+    this.vault.saveChat(chat);
+    this.emitChat(chat);
+    return { ok: true, text: 'Turn undone.' };
+  }
+}
