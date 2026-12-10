@@ -33,6 +33,19 @@ const HTML = (downloads: { desktop: string | null; android: string | null; apkNa
   .btn.primary{background:linear-gradient(120deg,#ff8a3d,#ff6b4a);color:#171310}
   .btn.ghost{background:#fff1;border-color:var(--line);color:var(--ink)}
   .btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
+  .top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
+  .top nav{display:flex;gap:8px}
+  .form{max-width:400px;margin:48px auto 0;background:rgba(20,25,34,.9);border:1px solid var(--line);border-radius:18px;padding:26px}
+  .form h1{font-size:26px;margin:0 0 4px}
+  .form p{color:var(--muted);font-size:14px;margin:0 0 18px}
+  .field{margin-bottom:12px}
+  .field label{display:block;font-size:13px;color:var(--muted);margin-bottom:5px}
+  .field input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#0e1219;color:var(--ink);font-size:15px}
+  .form .btn{width:100%;justify-content:center;margin-top:6px}
+  .links{text-align:center;margin-top:14px;font-size:14px}
+  .links a{color:var(--accent);text-decoration:none}
+  .err{background:#3a1717;border:1px solid #7a2b2b;color:#ffb4a8;border-radius:10px;padding:10px 12px;font-size:14px;margin-bottom:12px}
+  .ok{background:#14301c;border:1px solid #27633a;color:#a8e6b8;border-radius:10px;padding:10px 12px;font-size:14px;margin-bottom:12px}
   .rows{display:grid;gap:10px;margin-top:34px}
   .row{display:flex;gap:14px;background:rgba(20,25,34,.6);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
   .row b{display:block}
@@ -44,7 +57,10 @@ const HTML = (downloads: { desktop: string | null; android: string | null; apkNa
 </head>
 <body>
 <main class="wrap">
-  <span class="eyebrow"><b>●</b> Runs on your computer — not in this page</span>
+  <div class="top">
+    <span class="eyebrow"><b>●</b> Runs on your computer — not in this page</span>
+    <nav><a class="btn ghost" href="/signin">Sign in</a><a class="btn primary" href="/signup">Sign up</a></nav>
+  </div>
   <h1>Many agents.<br>One <span>canvas</span>.</h1>
   <p class="lead">Flock puts your coding agents on one board. Each agent has its own chat, its own account, and its own place to work. When one account runs out, the next one carries on. And your projects stay in step across your devices, so you can start on the desktop and finish on the phone.</p>
 
@@ -67,13 +83,79 @@ const HTML = (downloads: { desktop: string | null; android: string | null; apkNa
 
   <div class="rows">
     <div class="row"><span class="num">1</span><div><b>Install the app on your device</b><p>Desktop or phone. The app runs the agents locally — this cloud page never runs a chat for you.</p></div></div>
-    <div class="row"><span class="num">2</span><div><b>Pair with your account</b><p>In the app, open Settings → Sync, type this cloud address and your account password once. The password is not stored.</p></div></div>
+    <div class="row"><span class="num">2</span><div><b>Sign in with your account</b><p>Make an account here, then in the app open Settings → Sync and sign in with the same email and password. The password is sent once and never stored.</p></div></div>
     <div class="row"><span class="num">3</span><div><b>Work on any device</b><p>Chats, canvases, notes and settings sync between your devices. Keys, tokens and account sign-ins never leave the device that holds them.</p></div></div>
   </div>
 
   <footer>
-    <p>This page is only a doorway. The app itself runs on your own computer and phone — see the Desktop and Phone buttons above. Your account password guards the sync, and nothing else lives here.</p>
+    <p>This page is only a doorway. The app itself runs on your own computer and phone — see the Desktop and Phone buttons above. Your account guards the sync, and nothing else lives here.</p>
   </footer>
+</main>
+</body>
+</html>`;
+
+const AUTH_PAGE = (mode: 'signin' | 'signup', error: string, notice: string) => `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${mode === 'signup' ? 'Sign up' : 'Sign in'} — Flock</title>
+<meta name="description" content="Sign ${mode === 'signup' ? 'up for' : 'in to'} Flock sync. Your work follows you between your devices.">
+<style>
+  :root{--bg:#0b0d12;--panel:#141922;--line:#252b38;--ink:#e8ecf4;--muted:#9aa3b5;--accent:#ff8a3d}
+  *{box-sizing:border-box}
+  body{margin:0;background:radial-gradient(900px 500px at 20% -10%,#2a1c12 0,transparent 60%),var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
+  .wrap{max-width:880px;margin:0 auto;padding:24px 20px 72px}
+  .back{color:var(--muted);text-decoration:none;font-size:14px}
+  .form{max-width:400px;margin:40px auto 0;background:rgba(20,25,34,.92);border:1px solid var(--line);border-radius:18px;padding:26px}
+  .form h1{font-size:26px;margin:0 0 4px}
+  .form p{color:var(--muted);font-size:14px;margin:0 0 18px}
+  .field{margin-bottom:12px}
+  .field label{display:block;font-size:13px;color:var(--muted);margin-bottom:5px}
+  .field input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#0e1219;color:var(--ink);font-size:15px}
+  .btn{display:inline-flex;align-items:center;gap:8px;border-radius:12px;padding:12px 18px;font-weight:650;text-decoration:none;font-size:15px;border:1px solid transparent;width:100%;justify-content:center;margin-top:6px;cursor:pointer}
+  .btn.primary{background:linear-gradient(120deg,#ff8a3d,#ff6b4a);color:#171310}
+  .links{text-align:center;margin-top:14px;font-size:14px;color:var(--muted)}
+  .links a{color:var(--accent);text-decoration:none}
+  .err{background:#3a1717;border:1px solid #7a2b2b;color:#ffb4a8;border-radius:10px;padding:10px 12px;font-size:14px;margin-bottom:12px}
+  .ok{background:#14301c;border:1px solid #27633a;color:#a8e6b8;border-radius:10px;padding:10px 12px;font-size:14px;margin-bottom:12px}
+</style>
+</head>
+<body>
+<main class="wrap">
+  <a class="back" href="/">← Back to Flock</a>
+  <form class="form" method="post" action="/api/auth/${mode === 'signup' ? 'signup' : 'signin'}" id="f">
+    <h1>${mode === 'signup' ? 'Make your account' : 'Welcome back'}</h1>
+    <p>${mode === 'signup' ? 'One account for all your devices. Your work syncs between them.' : 'Sign in, then open the app on this device and sign in there too under Settings → Sync.'}</p>
+    ${error ? `<div class="err">${error}</div>` : ''}
+    ${notice ? `<div class="ok">${notice}</div>` : ''}
+    <div class="field"><label>Email</label><input name="email" type="email" required autocomplete="email" placeholder="you@example.com"></div>
+    <div class="field"><label>Password</label><input name="password" type="password" required autocomplete="${mode === 'signup' ? 'new-password' : 'current-password'}" placeholder="${mode === 'signup' ? 'At least 8 characters' : 'Your password'}"></div>
+    <button class="btn primary" type="submit">${mode === 'signup' ? 'Create account' : 'Sign in'}</button>
+    <div class="links">${mode === 'signup' ? 'Already have an account? <a href="/signin">Sign in</a>' : 'New here? <a href="/signup">Make an account</a>'}</div>
+  </form>
+  <script>
+    var form = document.getElementById('f');
+    form.addEventListener('submit', function (ev) {
+      ev.preventDefault();
+      var fd = new FormData(form);
+      fetch(form.action, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: fd.get('email'), password: fd.get('password'), name: 'Web sign-in' }) })
+        .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+        .then(function (x) {
+          if (x.ok && x.d.token) {
+            try { localStorage.setItem('flock_token', x.d.token); localStorage.setItem('flock_email', (x.d.user && x.d.user.email) || ''); } catch (e) {}
+            location.href = '/?signedin=1';
+          } else {
+            var err = document.createElement('div'); err.className = 'err'; err.textContent = (x.d && x.d.error) || 'Sign-in failed.';
+            form.insertBefore(err, form.firstChild);
+          }
+        })
+        .catch(function () {
+          var err = document.createElement('div'); err.className = 'err'; err.textContent = 'Could not reach the server.';
+          form.insertBefore(err, form.firstChild);
+        });
+    });
+  </script>
 </main>
 </body>
 </html>`;
@@ -106,6 +188,9 @@ export function mountLanding(app: Express): void {
     if (!fs.existsSync(file)) return next();
     res.download(file, name);
   });
+
+  app.get('/signin', (_req, res) => res.type('html').send(AUTH_PAGE('signin', '', '')));
+  app.get('/signup', (_req, res) => res.type('html').send(AUTH_PAGE('signup', '', '')));
 
   app.get('/api/downloads', (_req, res) => {
     const desktop = firstFile(downloadsDir, (n) => /desktop/i.test(n) && /\.(exe|dmg|appimage|zip|tar\.gz)$/i.test(n));

@@ -14,8 +14,9 @@ import { initStore, storeStats } from './store';
 import { detectEngines, ENGINES } from './engines';
 import { skillForStyle, studioPrompt } from './studio';
 import { renderConfig, startCloudRender } from './render';
-import { mountSync, syncOnce, syncPair } from './sync';
+import { mountSync, syncOnce, syncSignIn, syncSignOut } from './sync';
 import { mountLanding } from './landing';
+import { mountAuth } from './auth';
 
 // SERVER_PORT is what managed hosts (bot-hosting, Pterodactyl panels) assign.
 const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
@@ -78,9 +79,9 @@ app.post('/login', (req, res) => {
 
 app.use((req, res, next) => {
   if (!PASSWORD) return next();
-  // On the cloud the landing page and the download files are public. The sync
-  // routes check the password themselves, per request.
-  if (IS_CLOUD && (req.path === '/' || req.path.startsWith('/downloads/') || req.path.startsWith('/api/sync/'))) return next();
+  // On the cloud the landing page, the download files and the sign-in page are
+  // public. The sync routes check the device token themselves, per request.
+  if (IS_CLOUD && (req.path === '/' || req.path === '/signin' || req.path === '/signup' || req.path.startsWith('/downloads/') || req.path.startsWith('/api/sync/') || req.path.startsWith('/api/auth/'))) return next();
   if (req.path === '/login' || req.path === '/api/health') return next();
   const cookie = String(req.headers.cookie || '');
   if (cookie.includes(`${SESSION}=open`)) return next();
@@ -97,7 +98,7 @@ app.get('/api/health', (_req, res) => {
 // only keeps your work in one place, so a chat started on one device opens on
 // the next. The full app runs on your own computer and phone.
 const IS_CLOUD = process.env.FLOCK_CLOUD === '1';
-if (IS_CLOUD) { mountSync(app); mountLanding(app); }
+if (IS_CLOUD) { mountAuth(app); mountSync(app); mountLanding(app); }
 
 // --- remote token -------------------------------------------------------------
 const tokenFile = path.join(FLOCK_HOME, 'remote-token');
@@ -165,28 +166,33 @@ app.patch('/api/settings', (req, res) => {
   // The browser never holds a key. Empty means "keep what is saved".
   if (body.githubToken === '') delete body.githubToken;
   if (body.syncToken === '') delete body.syncToken;
-  if (body.syncUrl !== undefined || body.syncDeviceName !== undefined) {
+  if (body.syncUrl !== undefined || body.syncDeviceName !== undefined || body.syncEmail !== undefined) {
     const url = String(body.syncUrl ?? vault.settings.syncUrl).trim();
     const name = String(body.syncDeviceName ?? vault.settings.syncDeviceName).trim();
     const changed = url !== vault.settings.syncUrl;
     vault.settings.syncUrl = url.replace(/\/+$/, '');
     vault.settings.syncDeviceName = name.slice(0, 60);
-    if (changed) { vault.settings.syncToken = ''; vault.settings.syncSince = 0; vault.settings.syncLastAt = 0; }
-    delete body.syncUrl; delete body.syncDeviceName;
+    if (body.syncEmail !== undefined) vault.settings.syncEmail = String(body.syncEmail).trim().toLowerCase().slice(0, 254);
+    if (changed) { vault.settings.syncToken = ''; vault.settings.syncSince = 0; vault.settings.syncLastAt = 0; vault.settings.syncEmail = ''; }
+    delete body.syncUrl; delete body.syncDeviceName; delete body.syncEmail;
   }
   vault.settings = { ...vault.settings, ...body };
   vault.saveSettings();
   res.json(vault.settings);
 });
 
-app.post('/api/sync/client-pair', async (req, res) => {
+app.post('/api/sync/client-signin', async (req, res) => {
+  const mode = req.body?.mode === 'signup' ? 'signup' : 'signin';
   const url = String(req.body?.url || vault.settings.syncUrl).trim();
-  const password = String(req.body?.password || '');
-  const result = await syncPair({ url, password, deviceName: String(req.body?.name || vault.settings.syncDeviceName || 'This device') });
+  if (url !== vault.settings.syncUrl) { vault.settings.syncToken = ''; vault.settings.syncSince = 0; }
+  vault.settings.syncUrl = url.replace(/\/+$/, '');
+  vault.settings.syncDeviceName = String(req.body?.name || vault.settings.syncDeviceName || 'This device').slice(0, 60);
+  vault.settings.syncEmail = String(req.body?.email || '').trim().toLowerCase().slice(0, 254);
+  vault.saveSettings();
+  const result = await syncSignIn({ url, email: vault.settings.syncEmail, password: String(req.body?.password || ''), deviceName: vault.settings.syncDeviceName }, mode);
   if (!result.ok || !result.token) return res.json({ ok: false, text: result.text });
   vault.settings.syncToken = result.token;
-  vault.settings.syncDeviceName = String(req.body?.name || vault.settings.syncDeviceName || 'This device').slice(0, 60);
-  vault.settings.syncUrl = url.replace(/\/+$/, '');
+  vault.settings.syncEmail = result.email || vault.settings.syncEmail;
   vault.settings.syncSince = 0;
   vault.settings.syncLastAt = now();
   vault.saveSettings();
@@ -199,14 +205,15 @@ app.post('/api/sync/client-pair', async (req, res) => {
 app.post('/api/sync/now', async (req, res) => {
   if (IS_CLOUD) return;
   const s = vault.settings;
-  if (!s.syncUrl || !s.syncToken) return res.json({ ok: false, text: 'Pair this device first, in Settings → Sync.' });
+  if (!s.syncUrl || !s.syncToken) return res.json({ ok: false, text: 'Sign in on this device first, in Settings → Sync.' });
   const result = await syncOnce(vault.root, { url: s.syncUrl, deviceToken: s.syncToken, since: s.syncSince || 0 });
   if (result.ok) { vault.settings.syncSince = result.since; vault.settings.syncLastAt = now(); vault.saveSettings(); }
   emit({ type: 'state' });
   res.json({ ok: result.ok, text: result.text, pulled: result.pulled, pushed: result.pushed });
 });
 
-app.post('/api/sync/unpair', (_req, res) => {
+app.post('/api/sync/unpair', async (_req, res) => {
+  void syncSignOut({ url: vault.settings.syncUrl, deviceToken: vault.settings.syncToken });
   vault.settings.syncToken = '';
   vault.settings.syncSince = 0;
   vault.settings.syncLastAt = 0;
@@ -864,7 +871,7 @@ setInterval(() => {
 // --- client -------------------------------------------------------------------
 async function start(): Promise<void> {
   if (IS_CLOUD) {
-    console.log(`Flock cloud: landing page and sync only. No agent runs here. (port ${PORT})`);
+    console.log(`Flock cloud: landing page, sign-in and sync only. No agent runs here. (port ${PORT})`);
     server.listen(PORT, HOST, () => console.log(`Flock cloud on http://${HOST}:${PORT}  (sync only — no vault, no runner)`));
     return;
   }

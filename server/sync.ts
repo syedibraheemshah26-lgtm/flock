@@ -2,15 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { Express, Request, Response } from 'express';
 import { FLOCK_HOME, newId, now } from './vault';
+import { touchToken, userFromToken } from './auth';
 
 // The cloud job, and only the cloud job: keep one copy of what you wrote, so a
 // chat you started on the desktop opens on the phone. The cloud runs no agent,
 // starts no process and holds no key. Keys, tokens and account folders never
 // leave the device that owns them.
 //
-// One account. One password, set with FLOCK_PASSWORD. Devices bring that
-// password once and keep a token of their own, so a lost phone can be cut off
-// without changing the password everywhere.
+// Accounts live in auth.ts. A device signs in there once and gets a token;
+// every doc here belongs to one account, so one person's work never mixes
+// with another's. Lose a phone? Revoke its token there.
 
 export interface SyncDoc {
   /** Workspace-relative path with forward slashes, for example chats/proj_x/chat_y.json. */
@@ -19,6 +20,8 @@ export interface SyncDoc {
   updatedAt: number;
   /** The device that wrote it last. */
   device: string;
+  /** The account this doc belongs to. */
+  owner?: string;
 }
 
 const DATA_DIR = path.join(FLOCK_HOME, 'sync');
@@ -27,7 +30,7 @@ const DEVICES = path.join(DATA_DIR, 'devices.json');
 const MAX_DOCS = 4000;
 const MAX_BODY = 2 * 1024 * 1024;
 
-interface Device { id: string; name: string; token: string; createdAt: number; lastSyncAt: number }
+interface Device { id: string; name: string; token: string; createdAt: number; lastSyncAt: number; owner?: string }
 
 let docs: SyncDoc[] = [];
 let devices: Device[] = [];
@@ -46,60 +49,34 @@ function save(): void {
 export function mountSync(app: Express): void {
   docs = readJson<SyncDoc[]>(DOCS, []).filter((d) => d && typeof d.path === 'string' && typeof d.body === 'string');
   devices = readJson<Device[]>(DEVICES, []).filter((d) => d && d.token);
-  app.post('/api/sync/pair', (req, res) => pair(req, res));
   app.get('/api/sync/changes', (req, res) => changes(req, res));
   app.post('/api/sync/push', (req, res) => push(req, res));
-  app.get('/api/sync/devices', (req, res) => {
-    if (!passwordOk(req)) return noPassword(res);
-    res.json(devices.map((d) => ({ id: d.id, name: d.name, createdAt: d.createdAt, lastSyncAt: d.lastSyncAt })));
-  });
-  app.post('/api/sync/devices/:id/revoke', (req, res) => {
-    if (!passwordOk(req)) return noPassword(res);
-    devices = devices.filter((d) => d.id !== req.params.id);
-    save();
-    res.json({ ok: true });
-  });
 }
 
-const password = () => process.env.FLOCK_PASSWORD || '';
+const tokenOf = (req: Request) => String(req.headers['x-flock-device-token'] || '');
 
-function passwordOk(req: Request): boolean {
-  const given = String(req.headers['x-flock-password'] || '');
-  return Boolean(password()) && given === password();
+/** The signed-in account for this request, or null. */
+function ownerOf(req: Request): string | null {
+  return userFromToken(tokenOf(req))?.id || null;
 }
 
-function noPassword(res: Response): Response {
-  return res.status(400).json({ error: 'The cloud has no password yet. Set FLOCK_PASSWORD on the host first.' });
-}
-
-function deviceOf(req: Request): Device | null {
-  const token = String(req.headers['x-flock-device-token'] || '');
-  if (!token) return null;
-  return devices.find((d) => d.token === token) || null;
-}
-
-function pair(req: Request, res: Response): void {
-  if (!password()) return void noPassword(res);
-  if (!passwordOk(req)) return void res.status(401).json({ error: 'That password is wrong.' });
-  const name = String(req.body?.name || 'This device').slice(0, 60) || 'This device';
-  const device: Device = { id: newId('dev'), name, token: newId('tok').replace(/[^a-z0-9]/gi, ''), createdAt: now(), lastSyncAt: now() };
-  devices.push(device);
-  save();
-  res.json({ id: device.id, name: device.name, token: device.token });
+function needOwner(res: Response): null {
+  res.status(401).json({ error: 'Sign in on this device first, with your email and password.' });
+  return null;
 }
 
 function changes(req: Request, res: Response): void {
-  const device = deviceOf(req);
-  if (!device) return void res.status(401).json({ error: 'This device is not paired. Pair it again with the account password.' });
+  const owner = ownerOf(req);
+  if (!owner) return void needOwner(res);
+  touchToken(tokenOf(req));
   const since = Number(req.query.since || 0) || 0;
-  device.lastSyncAt = now();
-  save();
-  res.json({ now: now(), docs: docs.filter((d) => d.updatedAt > since) });
+  res.json({ now: now(), docs: docs.filter((d) => d.updatedAt > since && (!d.owner || d.owner === owner)) });
 }
 
 function push(req: Request, res: Response): void {
-  const device = deviceOf(req);
-  if (!device) return void res.status(401).json({ error: 'This device is not paired. Pair it again with the account password.' });
+  const owner = ownerOf(req);
+  if (!owner) return void needOwner(res);
+  const device = { id: ownerOf(req) || '' };
   const body = req.body || {};
   const incoming = Array.isArray(body.docs) ? (body.docs as SyncDoc[]) : [];
   const rejected: string[] = [];
@@ -112,12 +89,12 @@ function push(req: Request, res: Response): void {
     }
     if (doc.body.length > MAX_BODY) { rejected.push(doc.path); continue; }
     const stamp = typeof doc.updatedAt === 'number' && doc.updatedAt > 0 ? doc.updatedAt : now();
-    const at = docs.findIndex((d) => d.path === doc.path);
-    const row: SyncDoc = { path: doc.path, body: doc.body, updatedAt: stamp, device: device.id };
+    const at = docs.findIndex((d) => d.path === doc.path && (!d.owner || d.owner === owner));
+    const row: SyncDoc = { path: doc.path, body: doc.body, updatedAt: stamp, device: device.id, owner };
     if (at >= 0) docs[at] = row; else docs.push(row);
   }
   if (docs.length > MAX_DOCS) docs = docs.slice().sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_DOCS);
-  device.lastSyncAt = now();
+  touchToken(tokenOf(req));
   save();
   res.json({ ok: true, accepted: incoming.length - rejected.length, rejected, now: now() });
 }
@@ -165,30 +142,44 @@ export function safeSyncRel(rel: string): string | null {
 
 export interface SyncConfig {
   url: string;
-  /** Sent once, at pairing. Never stored. */
+  email?: string;
   password?: string;
   deviceToken?: string;
   deviceName?: string;
 }
 
-/** Pair this device with the cloud. The password is used once and not kept. */
-export async function syncPair(config: SyncConfig): Promise<{ ok: boolean; text: string; token?: string }> {
+/**
+ * Sign this device in with an email and password, and keep the token it gets.
+ * The password is sent once and never stored.
+ */
+export async function syncSignIn(config: SyncConfig, mode: 'signup' | 'signin'): Promise<{ ok: boolean; text: string; token?: string; email?: string }> {
   const base = config.url.replace(/\/+$/, '');
   if (!base) return { ok: false, text: 'Type the cloud address first.' };
-  if (!config.password) return { ok: false, text: 'Type your account password. It is sent once to pair this device, and never stored.' };
+  const email = String(config.email || '').trim().toLowerCase();
+  if (!email) return { ok: false, text: 'Type your email.' };
+  if (!config.password) return { ok: false, text: 'Type your password. It is sent once to sign this device in, and never stored.' };
   try {
-    const res = await fetch(`${base}/api/sync/pair`, {
+    const res = await fetch(`${base}/api/auth/${mode}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-flock-password': config.password },
-      body: JSON.stringify({ name: config.deviceName || 'This device' }),
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password: config.password, name: config.deviceName || 'This device' }),
       signal: AbortSignal.timeout(20_000),
     });
-    const data = (await res.json().catch(() => ({}))) as { token?: string; error?: string };
+    const data = (await res.json().catch(() => ({}))) as { token?: string; email?: string; user?: { email?: string }; error?: string };
     if (!res.ok || !data.token) return { ok: false, text: data.error || `The cloud said no (${res.status}).` };
-    return { ok: true, text: 'Paired. This device now syncs with your account.', token: data.token };
+    return { ok: true, text: mode === 'signup' ? 'Account made. This device is signed in.' : 'Signed in.', token: data.token, email: data.user?.email || email };
   } catch (err) {
     return { ok: false, text: `Could not reach the cloud: ${String(err)}` };
   }
+}
+
+/** Tell the cloud to forget this device's token. */
+export async function syncSignOut(config: SyncConfig): Promise<void> {
+  const base = config.url.replace(/\/+$/, '');
+  if (!base || !config.deviceToken) return;
+  try {
+    await fetch(`${base}/api/auth/signout`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-flock-device-token': config.deviceToken }, body: JSON.stringify({}), signal: AbortSignal.timeout(10_000) });
+  } catch { /* the token is dropped locally either way */ }
 }
 
 /**

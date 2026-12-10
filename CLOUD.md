@@ -14,8 +14,15 @@ Set one variable on the host:
 | Key | Value |
 |---|---|
 | `FLOCK_CLOUD` | `1` |
-| `FLOCK_PASSWORD` | a long password you pick |
 | `FLOCK_HOME` | a folder that stays across restarts, for example `/home/container/data/home` |
+
+Accounts are made by people, not by the host. There is no master password
+anymore. A person signs up with an email and a password on the landing page
+(`/signup`) or in the app, and the cloud stores only a salted hash of the
+password — never the password itself. Each of your devices then signs in
+once and keeps a token of its own. (Older hosts that still set
+`FLOCK_PASSWORD` keep working for the app's local login gate, but sync now
+uses accounts.)
 
 Do not set `FLOCK_VAULT`. In cloud mode there is no vault and no runner.
 Do not set `PORT`. The host gives the port in `SERVER_PORT`.
@@ -24,7 +31,12 @@ With these set, the host serves:
 
 - `/` — the landing page, with the download buttons.
 - `/downloads/<file>` — the desktop file and the APK, if you put them in the folder below.
-- `/api/sync/*` — pairing, pull and push. These check the password; there is no login page.
+- `/signup` and `/signin` — make an account, sign in.
+- `/api/auth/*` — sign up, sign in, list and revoke a device's token.
+- `/api/sync/*` — pull and push. These check the device token from sign-in.
+
+Every account's sync space is separate. One person's chats never appear in
+another person's pull.
 
 ## Put the download files on the host
 
@@ -37,13 +49,13 @@ The landing page finds them by name and links to them. Until a file is there, it
 
 Build the desktop file with `npm run desktop:dist` on your own computer. The result is in the `release` folder.
 
-## Pair a device
+## Make an account, then sign in a device
 
-1. Open the app on the device (desktop, or phone through your desktop).
-2. Open **Settings → Sync**.
-3. Type the cloud address (this host's address, for example `https://flock-xxxx.apps.bot-hosting.cloud`) and a name for the device.
-4. Type the account password once. It is sent once to pair, and never stored.
-5. Press **Pair this device**.
+1. Open the cloud address in a browser and press **Sign up**. Type an email and a password (at least 8 characters). That is your account.
+2. Open the app on the device (desktop, or phone through your desktop).
+3. Open **Settings → Sync**.
+4. Type the cloud address (for example `https://flock-xxxx.apps.bot-hosting.cloud`), a name for the device, your email and your password.
+5. Press **Sign in**. The password is sent once, never stored. If you have no account yet, press **Make account** in the app instead.
 
 Sync then runs by itself every minute, and when you press **Sync now**.
 
@@ -57,4 +69,4 @@ Newer wins, file by file. If two devices change the same file at the same time, 
 
 ## Cut off a lost device
 
-Open the cloud host's environment and change `FLOCK_PASSWORD`. Every paired device must pair again. That is the whole account system: one password, one account.
+Sign in on any device you still hold, open **Settings → Sync** and **Sign out this device** there — or, on the cloud itself, revoke that device's token from the account. The lost device can no longer sync; your other devices keep working. The password did not change, so nothing else breaks.

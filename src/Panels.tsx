@@ -509,19 +509,20 @@ function SyncCard() {
   const s = state.settings;
   const [url, setUrl] = useState(s.syncUrl || '');
   const [name, setName] = useState(s.syncDeviceName || '');
+  const [email, setEmail] = useState(state.syncEmail || '');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const paired = Boolean(state.syncPaired);
   const last = state.syncLastAt ? new Date(state.syncLastAt).toLocaleString() : 'never';
 
-  useEffect(() => { setUrl(s.syncUrl || ''); setName(s.syncDeviceName || ''); }, [s.syncUrl, s.syncDeviceName]);
+  useEffect(() => { setUrl(s.syncUrl || ''); setName(s.syncDeviceName || ''); setEmail(state.syncEmail || ''); }, [s.syncUrl, s.syncDeviceName, state.syncEmail]);
 
-  const pair = async () => {
-    setBusy(true); setMessage('Pairing with the cloud…');
+  const auth = async (mode: 'signup' | 'signin') => {
+    setBusy(true); setMessage(mode === 'signup' ? 'Making your account…' : 'Signing in…');
     try {
-      await api.patch('/api/settings', { syncUrl: url.trim(), syncDeviceName: name.trim() });
-      const res = await api.post<{ ok: boolean; text: string }>('/api/sync/client-pair', { url: url.trim(), password, name: name.trim() || 'This device' });
+      await api.patch('/api/settings', { syncUrl: url.trim(), syncDeviceName: name.trim(), syncEmail: email.trim().toLowerCase() });
+      const res = await api.post<{ ok: boolean; text: string }>('/api/sync/client-signin', { url: url.trim(), email: email.trim().toLowerCase(), password, name: name.trim() || 'This device', mode });
       setPassword('');
       setMessage(res.text);
       ui.refresh();
@@ -542,7 +543,7 @@ function SyncCard() {
   const unpair = async () => {
     await api.post('/api/sync/unpair');
     setPassword('');
-    setMessage('This device is no longer paired. Your work on this device stays here.');
+    setMessage('Signed out on this device. Your work on this device stays here.');
     ui.refresh();
   };
 
@@ -550,7 +551,7 @@ function SyncCard() {
     <div className="panel-card">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <b>Sync between your devices</b>
-        <span className={`badge ${paired ? 'ok' : 'warn'}`}>{paired ? 'paired' : 'not paired'}</span>
+        <span className={`badge ${paired ? 'ok' : 'warn'}`}>{paired ? `signed in · ${state.syncEmail || 'account'}` : 'not signed in'}</span>
       </div>
       <div className="hint">
         The cloud does one job only: it keeps your chats, canvases, notes and settings in one place,
@@ -566,15 +567,17 @@ function SyncCard() {
           <div className="hint">Last synced: {last}. Sync runs by itself every minute, and when you press the button.</div>
           <div className="row">
             <button className="btn tiny primary" disabled={busy} onClick={() => void now()}>{busy ? 'Syncing…' : 'Sync now'}</button>
-            <button className="btn tiny danger" onClick={() => void unpair()}>Unpair this device</button>
+            <button className="btn tiny danger" onClick={() => void unpair()}>Sign out this device</button>
           </div>
         </>
       ) : (
         <>
-          <div className="field"><label>Account password (sent once, never stored)</label><input value={password} onChange={(e) => setPassword(e.target.value)} type="password" placeholder="The password you set on the cloud" /></div>
+          <div className="field"><label>Email</label><input value={email} onChange={(e) => setEmail(e.target.value)} type="email" placeholder="you@example.com" autoComplete="email" /></div>
+          <div className="field"><label>Password (sent once, never stored)</label><input value={password} onChange={(e) => setPassword(e.target.value)} type="password" placeholder="At least 8 characters" autoComplete="current-password" /></div>
           <div className="row">
-            <button className="btn tiny primary" disabled={busy || !url.trim() || !password} onClick={() => void pair()}>{busy ? 'Pairing…' : 'Pair this device'}</button>
-            <span className="hint">You only do this once per device.</span>
+            <button className="btn tiny primary" disabled={busy || !url.trim() || !email.trim() || !password} onClick={() => void auth('signin')}>{busy ? 'Working…' : 'Sign in'}</button>
+            <button className="btn tiny" disabled={busy || !url.trim() || !email.trim() || !password} onClick={() => void auth('signup')}>Make account</button>
+            <span className="hint">New? Type an email and a password, then press Make account. You only do this once per device.</span>
           </div>
         </>
       )}
