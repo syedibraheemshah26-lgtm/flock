@@ -98,12 +98,44 @@ function EnginesTab() {
                     className="btn tiny primary"
                     disabled={installing === e.id}
                     onClick={async () => {
+                      if (!confirm(`Install ${e.label} into this app? This downloads packages and may take a minute.`)) return;
                       setInstalling(e.id);
                       setMessage(`Installing ${e.label}… This can take a minute.`);
+                      const lines: string[] = [];
                       try {
-                        const res = await api.post<{ ok: boolean; text: string }>(`/api/engines/${e.id}/install`);
-                        setMessage(res.text);
-                        ui.refresh();
+                        const headers: Record<string, string> = {};
+                        try { const dt = localStorage.getItem('flock_device_token'); if (dt) headers['x-flock-device-token'] = dt; } catch { /* ignore */ }
+                        const res = await fetch(`/api/engines/${e.id}/install`, { method: 'POST', headers });
+                        if (!res.body) throw new Error(`HTTP ${res.status}`);
+                        const reader = res.body.getReader();
+                        const dec = new TextDecoder();
+                        let buf = '';
+                        while (true) {
+                          const { done, value } = await reader.read();
+                          if (done) break;
+                          buf += dec.decode(value, { stream: true });
+                          let i: number;
+                          while ((i = buf.indexOf('\n')) >= 0) {
+                            const line = buf.slice(0, i);
+                            buf = buf.slice(i + 1);
+                            if (!line.trim()) continue;
+                            if (line.startsWith('__RESULT__')) {
+                              try {
+                                const r = JSON.parse(line.slice('__RESULT__'.length));
+                                setMessage(r.text || '');
+                                if (r.ok) ui.refresh();
+                              } catch { /* ignore */ }
+                            } else {
+                              lines.push(line);
+                              setMessage(lines.slice(-8).join('\n'));
+                            }
+                          }
+                        }
+                        if (buf.trim()) {
+                          if (buf.startsWith('__RESULT__')) {
+                            try { const r = JSON.parse(buf.slice('__RESULT__'.length)); setMessage(r.text || ''); if (r.ok) ui.refresh(); } catch { /* ignore */ }
+                          } else { lines.push(buf); setMessage(lines.slice(-8).join('\n')); }
+                        }
                       } catch (err) {
                         setMessage(String(err));
                       } finally {

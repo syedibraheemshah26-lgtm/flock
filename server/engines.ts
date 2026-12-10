@@ -1,4 +1,8 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
+const require = createRequire(
+  typeof __filename === 'string' ? __filename : import.meta.url,
+);
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -50,13 +54,18 @@ export interface CliEngine {
 
 const HOME = process.env.FLOCK_HOME || path.join(os.homedir(), '.flock');
 
+/** Where engine packages get installed. On a phone this is the app's own folder; on a desktop it is the project folder. */
+export function installDir(): string {
+  return process.env.FLOCK_INSTALL_DIR || process.cwd();
+}
+
 /** Find a CLI: FLOCK_<NAME>_BIN, then the project, then the PATH. */
 export function engineBin(id: CliEngineId): string {
   const custom = process.env[`FLOCK_${id.toUpperCase()}_BIN`];
   if (custom) return custom;
   const names = id === 'claude' ? ['claude'] : id === 'codex' ? ['codex'] : id === 'deepseek' ? ['dsh'] : ['opencode'];
   for (const name of names) {
-    const local = path.join(process.cwd(), 'node_modules', '.bin', name);
+    const local = path.join(installDir(), 'node_modules', '.bin', name);
     if (fs.existsSync(local)) return local;
   }
   return names[0];
@@ -254,4 +263,90 @@ export function detectEngines(force = false): EngineInfo[] {
 
 export function engineFound(id: CliEngineId): boolean {
   return detectEngines().find((e) => e.id === id)?.found || false;
+}
+
+export function findNpmCli(): string | null {
+  const candidates = [
+    process.env.FLOCK_NPM_CLI,
+    path.join(installDir(), 'npm', 'bin', 'npm-cli.js'),
+    path.join(installDir(), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    '/usr/local/lib/node_modules/npm/bin/npm-cli.js',
+    '/usr/lib/node_modules/npm/bin/npm-cli.js',
+  ].filter(Boolean) as string[];
+  for (const c of candidates) {
+    try { if (fs.existsSync(c)) return c; } catch { /* ignore */ }
+  }
+  return null;
+}
+
+export function hasNpmBinary(): boolean {
+  try {
+    const out = spawnSync('npm', ['--version'], { timeout: 3000, encoding: 'utf8' });
+    return !out.error;
+  } catch {
+    return false;
+  }
+}
+
+/** Run npm in-process (needed on phones, where child_process is unavailable). */
+export function runNpmInProcess(cliPath: string, args: string[], cwd: string, onLine: (line: string) => void): Promise<{ code: number; error?: string }> {
+  return new Promise((resolve) => {
+    const prevCwd = process.cwd();
+    const prevArgv = process.argv.slice();
+    const prevExit = process.exit;
+    let resolved = false;
+    let restoreOut = () => {};
+    let restoreErr = () => {};
+    const done = (code: number, error?: string) => {
+      if (resolved) return;
+      resolved = true;
+      process.exit = prevExit;
+      process.argv = prevArgv;
+      try { process.chdir(prevCwd); } catch { /* ignore */ }
+      restoreOut();
+      restoreErr();
+      resolve({ code, error });
+    };
+    try { process.chdir(cwd); } catch { /* ignore */ }
+    process.argv = ['node', cliPath, ...args];
+    const patch = (stream: NodeJS.WriteStream) => {
+      const orig = stream.write.bind(stream);
+      let buf = '';
+      stream.write = ((chunk: any, enc?: any, cb?: any) => {
+        buf += typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString(enc || 'utf8');
+        let i: number;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i);
+          buf = buf.slice(i + 1);
+          if (line.trim()) onLine(line);
+        }
+        if (cb) cb();
+        return true;
+      }) as typeof stream.write;
+      return () => { stream.write = orig; if (buf.trim()) onLine(buf); };
+    };
+    restoreOut = patch(process.stdout);
+    restoreErr = patch(process.stderr);
+    process.exit = ((code?: number) => { process.exitCode = code || process.exitCode; }) as typeof process.exit;
+    let ret: any;
+    try {
+      const cliModulePath = path.join(path.dirname(cliPath), '..', 'lib', 'cli.js');
+      try { delete require.cache[require.resolve(cliModulePath)]; } catch { /* ignore */ }
+      const cliFn = require(cliModulePath);
+      ret = cliFn(process);
+    } catch (e: any) {
+      done(1, e && e.message);
+      return;
+    }
+    const finalize = () => {
+      if (resolved) return;
+      try { (process as any).emit('exit', process.exitCode || 0); } catch { /* ignore */ }
+      done(Number(process.exitCode) || 0);
+    };
+    if (ret && typeof ret.then === 'function') {
+      ret.then(finalize, (e: any) => done(1, e && e.message));
+    } else {
+      finalize();
+    }
+  });
 }

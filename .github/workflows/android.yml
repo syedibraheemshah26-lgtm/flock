@@ -32,8 +32,16 @@ jobs:
           mkdir -p android-app/app/src/main/assets/nodejs-project/dist
           cp dist-server/server.cjs android-app/app/src/main/assets/nodejs-project/server.cjs
           cp -r dist/* android-app/app/src/main/assets/nodejs-project/dist/
-          printf '%s\n' 'const base = process.argv[2] || process.cwd();' 'const nodeDir = base + "/nodejs-project";' 'process.env.FLOCK_HOME = base + "/.flock";' 'process.env.FLOCK_VAULT = base + "/vault";' 'process.env.FLOCK_DIST = nodeDir + "/dist";' 'process.env.NODE_ENV = "production";' 'require(nodeDir + "/server.cjs");' > android-app/app/src/main/assets/nodejs-project/main.js
+          printf '%s\n' 'const base = process.argv[2] || process.cwd();' 'const nodeDir = base + "/nodejs-project";' 'process.env.FLOCK_HOME = base + "/.flock";' 'process.env.FLOCK_VAULT = base + "/vault";' 'process.env.FLOCK_DIST = nodeDir + "/dist";' 'process.env.FLOCK_INSTALL_DIR = nodeDir;' 'process.env.NODE_ENV = "production";' 'process.chdir(nodeDir);' 'require(nodeDir + "/server.cjs");' > android-app/app/src/main/assets/nodejs-project/main.js
           printf '{\n  "name": "flock-phone",\n  "version": "0.1.0",\n  "main": "main.js"\n}\n' > android-app/app/src/main/assets/nodejs-project/package.json
+
+      - name: Bundle npm into the phone assets
+        run: |
+          curl -sL -o /tmp/node18.tar.xz "https://nodejs.org/dist/v18.20.4/node-v18.20.4-linux-x64.tar.xz"
+          rm -rf /tmp/node18 && mkdir -p /tmp/node18
+          tar -xf /tmp/node18.tar.xz -C /tmp/node18 --strip-components=1
+          rm -rf android-app/app/src/main/assets/nodejs-project/npm
+          cp -r /tmp/node18/lib/node_modules/npm android-app/app/src/main/assets/nodejs-project/npm
 
       - name: Download the Node.js mobile runtime
         run: |

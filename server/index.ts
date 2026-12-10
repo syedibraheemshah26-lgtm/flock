@@ -11,7 +11,7 @@ import { hasGit, mergeBranch, worktreeAdd } from './git';
 import { Runner } from './runner';
 import { FLOCK_HOME, newId, now, providerHasKey, setProviderKey, Vault } from './vault';
 import { initStore, storeStats } from './store';
-import { detectEngines, ENGINES } from './engines';
+import { detectEngines, ENGINES, installDir, findNpmCli, hasNpmBinary, runNpmInProcess } from './engines';
 import { skillForStyle, studioPrompt } from './studio';
 import { renderConfig, startCloudRender } from './render';
 import { mountSync, syncOnce, syncSignIn, syncSignOut } from './sync';
@@ -460,7 +460,7 @@ app.get('/api/engines', (_req, res) => res.json(detectEngines(true)));
 
 // Install one engine into the app folder. A global install needs root, so the
 // packages go into node_modules and engineBin finds them there.
-app.post('/api/engines/:id/install', (req, res) => {
+app.post('/api/engines/:id/install', async (req, res) => {
   const id = String(req.params.id) as CliEngineId;
   const def = ENGINES[id];
   if (!def) return res.status(404).json({ ok: false, text: 'Unknown engine.' });
@@ -468,28 +468,65 @@ app.post('/api/engines/:id/install', (req, res) => {
   if (!def.packages.length) return res.json({ ok: false, text: `No one-click install for ${def.label}. Run this by hand: ${def.install}` });
 
   installRunning = true;
+  const dir = installDir();
+  try { fs.mkdirSync(dir, { recursive: true }); } catch { /* ignore */ }
+  const pkgPath = path.join(dir, 'package.json');
+  if (!fs.existsSync(pkgPath)) {
+    try { fs.writeFileSync(pkgPath, JSON.stringify({ name: 'flock', version: '0.0.0', private: true }, null, 2)); } catch { /* ignore */ }
+  }
   const args = ['install', '--save', '--no-audit', '--no-fund', ...def.packages];
-  const child = spawn('npm', args, { cwd: process.cwd(), env: process.env });
-  let out = '';
-  const keep = (chunk: Buffer) => { out = `${out}${chunk.toString()}`.slice(-4000); };
-  child.stdout.on('data', keep);
-  child.stderr.on('data', keep);
-  child.on('error', (err) => {
-    installRunning = false;
-    res.json({ ok: false, text: `npm could not start: ${String(err)}` });
-  });
-  child.on('close', (code) => {
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache');
+  const send = (line: string) => { try { res.write(line + '\n'); } catch { /* ignore */ } };
+  const finish = (code: number, text: string) => {
     installRunning = false;
     detectEngines(true);
     emit({ type: 'state' });
-    const tail = out.trim().split('\n').slice(-4).join('\n');
-    res.json({
-      ok: code === 0,
-      text: code === 0
-        ? `${def.label} is installed. Press Test on an account to be sure it runs.`
-        : `The install stopped with code ${code}. Last lines:\n${tail}`,
+    try { res.write('__RESULT__' + JSON.stringify({ ok: code === 0, text }) + '\n'); } catch { /* ignore */ }
+    res.end();
+  };
+
+  if (hasNpmBinary()) {
+    const child = spawn('npm', args, { cwd: dir, env: process.env });
+    let out = '';
+    const keep = (chunk: Buffer) => {
+      const s = chunk.toString();
+      out = (out + s).slice(-4000);
+      s.split(/\r?\n/).forEach((l) => { if (l.trim()) send(l); });
+    };
+    child.stdout.on('data', keep);
+    child.stderr.on('data', keep);
+    child.on('error', (err) => {
+      send(`npm could not start: ${String(err)}`);
+      finish(1, `npm could not start: ${String(err)}`);
     });
-  });
+    child.on('close', (code) => {
+      const c = code ?? 1;
+      const tail = out.trim().split('\n').slice(-4).join('\n');
+      const text = c === 0
+        ? `${def.label} is installed. Press Test on an account to be sure it runs.`
+        : `The install stopped with code ${c}. Last lines:\n${tail}`;
+      finish(c, text);
+    });
+  } else {
+    const cliPath = findNpmCli();
+    if (!cliPath) {
+      send('No npm found on this device.');
+      finish(1, `No one-click install available. Run by hand: ${def.install}`);
+      return;
+    }
+    try {
+      const result = await runNpmInProcess(cliPath, args, dir, send);
+      const c = result.code;
+      const text = c === 0
+        ? `${def.label} is installed. Press Test on an account to be sure it runs.`
+        : `The install stopped with code ${c}.${result.error ? ' ' + result.error : ''}`;
+      finish(c, text);
+    } catch (err) {
+      send(String(err));
+      finish(1, `The install stopped: ${String(err)}`);
+    }
+  }
 });
 
 app.patch('/api/accounts/:id', (req, res) => {
