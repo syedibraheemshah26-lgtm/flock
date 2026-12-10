@@ -14,6 +14,8 @@ import { initStore, storeStats } from './store';
 import { detectEngines, ENGINES } from './engines';
 import { skillForStyle, studioPrompt } from './studio';
 import { renderConfig, startCloudRender } from './render';
+import { mountSync, syncOnce, syncPair } from './sync';
+import { mountLanding } from './landing';
 
 // SERVER_PORT is what managed hosts (bot-hosting, Pterodactyl panels) assign.
 const PORT = Number(process.env.PORT || process.env.SERVER_PORT || 3000);
@@ -76,6 +78,9 @@ app.post('/login', (req, res) => {
 
 app.use((req, res, next) => {
   if (!PASSWORD) return next();
+  // On the cloud the landing page and the download files are public. The sync
+  // routes check the password themselves, per request.
+  if (IS_CLOUD && (req.path === '/' || req.path.startsWith('/downloads/') || req.path.startsWith('/api/sync/'))) return next();
   if (req.path === '/login' || req.path === '/api/health') return next();
   const cookie = String(req.headers.cookie || '');
   if (cookie.includes(`${SESSION}=open`)) return next();
@@ -86,6 +91,13 @@ app.use((req, res, next) => {
 app.get('/api/health', (_req, res) => {
   res.json({ ok: true, version: '0.2.0', runner: vault.state().runner, db: storeStats(), vault: vault.root });
 });
+
+// --- cloud sync (cloud mode only) ---------------------------------------------
+// On the cloud there is no agent, no vault and no install button. The cloud
+// only keeps your work in one place, so a chat started on one device opens on
+// the next. The full app runs on your own computer and phone.
+const IS_CLOUD = process.env.FLOCK_CLOUD === '1';
+if (IS_CLOUD) { mountSync(app); mountLanding(app); }
 
 // --- remote token -------------------------------------------------------------
 const tokenFile = path.join(FLOCK_HOME, 'remote-token');
@@ -149,9 +161,58 @@ app.get('/api/state', (_req, res) => {
 });
 
 app.patch('/api/settings', (req, res) => {
-  vault.settings = { ...vault.settings, ...req.body };
+  const body = { ...(req.body || {}) } as Record<string, unknown>;
+  // The browser never holds a key. Empty means "keep what is saved".
+  if (body.githubToken === '') delete body.githubToken;
+  if (body.syncToken === '') delete body.syncToken;
+  if (body.syncUrl !== undefined || body.syncDeviceName !== undefined) {
+    const url = String(body.syncUrl ?? vault.settings.syncUrl).trim();
+    const name = String(body.syncDeviceName ?? vault.settings.syncDeviceName).trim();
+    const changed = url !== vault.settings.syncUrl;
+    vault.settings.syncUrl = url.replace(/\/+$/, '');
+    vault.settings.syncDeviceName = name.slice(0, 60);
+    if (changed) { vault.settings.syncToken = ''; vault.settings.syncSince = 0; vault.settings.syncLastAt = 0; }
+    delete body.syncUrl; delete body.syncDeviceName;
+  }
+  vault.settings = { ...vault.settings, ...body };
   vault.saveSettings();
   res.json(vault.settings);
+});
+
+app.post('/api/sync/client-pair', async (req, res) => {
+  const url = String(req.body?.url || vault.settings.syncUrl).trim();
+  const password = String(req.body?.password || '');
+  const result = await syncPair({ url, password, deviceName: String(req.body?.name || vault.settings.syncDeviceName || 'This device') });
+  if (!result.ok || !result.token) return res.json({ ok: false, text: result.text });
+  vault.settings.syncToken = result.token;
+  vault.settings.syncDeviceName = String(req.body?.name || vault.settings.syncDeviceName || 'This device').slice(0, 60);
+  vault.settings.syncUrl = url.replace(/\/+$/, '');
+  vault.settings.syncSince = 0;
+  vault.settings.syncLastAt = now();
+  vault.saveSettings();
+  emit({ type: 'state' });
+  res.json({ ok: true, text: result.text });
+  const after = await syncOnce(vault.root, { url: vault.settings.syncUrl, deviceToken: vault.settings.syncToken, since: 0 });
+  if (after.ok) { vault.settings.syncSince = after.since; vault.settings.syncLastAt = now(); vault.saveSettings(); emit({ type: 'state' }); }
+});
+
+app.post('/api/sync/now', async (req, res) => {
+  if (IS_CLOUD) return;
+  const s = vault.settings;
+  if (!s.syncUrl || !s.syncToken) return res.json({ ok: false, text: 'Pair this device first, in Settings → Sync.' });
+  const result = await syncOnce(vault.root, { url: s.syncUrl, deviceToken: s.syncToken, since: s.syncSince || 0 });
+  if (result.ok) { vault.settings.syncSince = result.since; vault.settings.syncLastAt = now(); vault.saveSettings(); }
+  emit({ type: 'state' });
+  res.json({ ok: result.ok, text: result.text, pulled: result.pulled, pushed: result.pushed });
+});
+
+app.post('/api/sync/unpair', (_req, res) => {
+  vault.settings.syncToken = '';
+  vault.settings.syncSince = 0;
+  vault.settings.syncLastAt = 0;
+  vault.saveSettings();
+  res.json({ ok: true });
+  emit({ type: 'state' });
 });
 
 app.get('/api/search', (req, res) => {
@@ -781,8 +842,32 @@ setInterval(() => {
 
 setInterval(() => vault.sweepTrash(), 60 * 60 * 1000);
 
+// On a device, sync quietly every minute so work follows you from screen to screen.
+let syncBusy = false;
+setInterval(() => {
+  if (IS_CLOUD || syncBusy) return;
+  const s = vault.settings;
+  if (!s.syncUrl || !s.syncToken) return;
+  syncBusy = true;
+  void syncOnce(vault.root, { url: s.syncUrl, deviceToken: s.syncToken, since: s.syncSince || 0 })
+    .then((r) => {
+      if (r.ok) {
+        vault.settings.syncSince = r.since;
+        vault.settings.syncLastAt = now();
+        vault.saveSettings();
+      }
+    })
+    .catch(() => { /* the next minute tries again */ })
+    .finally(() => { syncBusy = false; });
+}, 60_000);
+
 // --- client -------------------------------------------------------------------
 async function start(): Promise<void> {
+  if (IS_CLOUD) {
+    console.log(`Flock cloud: landing page and sync only. No agent runs here. (port ${PORT})`);
+    server.listen(PORT, HOST, () => console.log(`Flock cloud on http://${HOST}:${PORT}  (sync only — no vault, no runner)`));
+    return;
+  }
   if (process.env.NODE_ENV === 'production') {
     // FLOCK_DIST lets the desktop app serve its bundled copy of the UI.
     const dist = process.env.FLOCK_DIST ? path.resolve(process.env.FLOCK_DIST) : path.join(process.cwd(), 'dist');

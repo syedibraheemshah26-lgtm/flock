@@ -232,6 +232,13 @@ export interface Settings {
   renderSeconds: number;
   renderFps: number;
   renderSize: string;
+  /** Sync: the cloud address. The password is never stored. */
+  syncUrl: string;
+  /** Sync: the token this device got when it paired. Empty means not paired. */
+  syncToken: string;
+  syncDeviceName: string;
+  syncSince: number;
+  syncLastAt: number;
 }
 
 export interface StatsDay {
@@ -259,6 +266,10 @@ export interface AppState {
   shots: StudioShot[];
   /** True when a GitHub token sits in the vault, so cloud renders can run. */
   hasGithubToken: boolean;
+  /** Sync is on when this device has paired with the cloud. */
+  syncPaired: boolean;
+  syncDeviceName: string;
+  syncLastAt: number;
   runner: 'claude' | 'demo' | 'codex' | 'opencode' | 'deepseek';
   version: string;
 }

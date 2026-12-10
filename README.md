@@ -244,36 +244,22 @@ Away from home, use a tunnel such as `cloudflared tunnel --url http://127.0.0.1:
 and open the tunnel address on the phone. Turn phone access off again when you are
 done. The app is also installable from any browser address it is served on.
 
-## Cloud hosting (optional)
+## Cloud: a landing page, and sync only
 
-You do not need cloud for Flock. Use a server only if you want the app awake when
-your computer is off. A server build is included, and the app makes a good fit for
-a small VPS or a bot host that runs one container, a port and a volume.
+The cloud does not run the app and never runs an agent. It shows one landing
+page — download the desktop app, download the phone app — and it keeps one
+copy of your work so a chat you start on the desktop opens on the phone.
 
-Step-by-step for bot-hosting.net and a VPS: [HOST.md](HOST.md).
+Turn it on for a host with `FLOCK_CLOUD=1` and `FLOCK_PASSWORD`. Full steps:
+[CLOUD.md](CLOUD.md). In the app, pair a device under **Settings → Sync**:
+type the cloud address and the account password once. Sync then runs on its
+own every minute. Keys, tokens and account sign-ins never leave the device
+that holds them.
 
-```bash
-docker compose up -d --build
-```
-
-That gives you http://your-host:3000, a `flock-data` volume for the vault, a
-password gate (`FLOCK_PASSWORD`), and a SQLite mirror of every write next to the
-files. Change the project folder in the app to a folder inside the volume so the
-agents work on code that stays after a restart.
-
-Without Docker:
-
-```bash
-npm ci && npm run build
-FLOCK_PASSWORD=… FLOCK_VAULT=/data/vault npm start
-```
-
-The health route for a host or a load balancer is `GET /api/health`.
-
-The SQLite mirror is the "database" half of the mix: set `FLOCK_STORE=sqlite` and
-every document write also lands in `~/.flock/flock.db` (table `documents`). Files
-stay the source of truth, so you can still open the vault in git or an editor.
-A hosted database needs a sync step that is not built yet.
+Running the full app on a server (a VPS you own, awake while your computer is
+off) is still possible — see [HOST.md](HOST.md) and [DEPLOY.md](DEPLOY.md) —
+but it is not the plan anymore, and it is not what the bot host is for. The
+bot host now serves the landing page and sync only.
 
 ## Environment
 

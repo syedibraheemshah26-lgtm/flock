@@ -484,6 +484,8 @@ function SettingsPanel({ project }: { project?: Project }) {
         </div>
       </div>
 
+      <SyncCard />
+
       <div className="panel-card">
         <b>Files</b>
         <div className="hint">Vault: <code>vault/</code> in the app folder. Chats, notes, canvases, cards and accounts are plain files. Nothing goes through a server but this one.</div>
@@ -498,6 +500,86 @@ function SettingsPanel({ project }: { project?: Project }) {
         </div>
       </div>
     </>
+  );
+}
+
+function SyncCard() {
+  const ui = useUi();
+  const { state } = ui;
+  const s = state.settings;
+  const [url, setUrl] = useState(s.syncUrl || '');
+  const [name, setName] = useState(s.syncDeviceName || '');
+  const [password, setPassword] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const paired = Boolean(state.syncPaired);
+  const last = state.syncLastAt ? new Date(state.syncLastAt).toLocaleString() : 'never';
+
+  useEffect(() => { setUrl(s.syncUrl || ''); setName(s.syncDeviceName || ''); }, [s.syncUrl, s.syncDeviceName]);
+
+  const pair = async () => {
+    setBusy(true); setMessage('Pairing with the cloud…');
+    try {
+      await api.patch('/api/settings', { syncUrl: url.trim(), syncDeviceName: name.trim() });
+      const res = await api.post<{ ok: boolean; text: string }>('/api/sync/client-pair', { url: url.trim(), password, name: name.trim() || 'This device' });
+      setPassword('');
+      setMessage(res.text);
+      ui.refresh();
+    } catch (err) {
+      setMessage(String(err));
+    } finally { setBusy(false); }
+  };
+
+  const now = async () => {
+    setBusy(true); setMessage('Syncing…');
+    try {
+      const res = await api.post<{ ok: boolean; text: string }>('/api/sync/now');
+      setMessage(res.text);
+      ui.refresh();
+    } catch (err) { setMessage(String(err)); } finally { setBusy(false); }
+  };
+
+  const unpair = async () => {
+    await api.post('/api/sync/unpair');
+    setPassword('');
+    setMessage('This device is no longer paired. Your work on this device stays here.');
+    ui.refresh();
+  };
+
+  return (
+    <div className="panel-card">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <b>Sync between your devices</b>
+        <span className={`badge ${paired ? 'ok' : 'warn'}`}>{paired ? 'paired' : 'not paired'}</span>
+      </div>
+      <div className="hint">
+        The cloud does one job only: it keeps your chats, canvases, notes and settings in one place,
+        so work you start on the desktop opens on the phone. No agent runs on the cloud. Your keys,
+        tokens and account sign-ins never leave this device.
+      </div>
+      <div className="grid2">
+        <div className="field"><label>Cloud address</label><input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-flock-cloud" /></div>
+        <div className="field"><label>This device's name</label><input value={name} onChange={(e) => setName(e.target.value)} placeholder="My laptop" /></div>
+      </div>
+      {paired ? (
+        <>
+          <div className="hint">Last synced: {last}. Sync runs by itself every minute, and when you press the button.</div>
+          <div className="row">
+            <button className="btn tiny primary" disabled={busy} onClick={() => void now()}>{busy ? 'Syncing…' : 'Sync now'}</button>
+            <button className="btn tiny danger" onClick={() => void unpair()}>Unpair this device</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <div className="field"><label>Account password (sent once, never stored)</label><input value={password} onChange={(e) => setPassword(e.target.value)} type="password" placeholder="The password you set on the cloud" /></div>
+          <div className="row">
+            <button className="btn tiny primary" disabled={busy || !url.trim() || !password} onClick={() => void pair()}>{busy ? 'Pairing…' : 'Pair this device'}</button>
+            <span className="hint">You only do this once per device.</span>
+          </div>
+        </>
+      )}
+      {message ? <div className="hint">{message}</div> : null}
+    </div>
   );
 }
 

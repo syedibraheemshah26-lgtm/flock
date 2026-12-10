@@ -74,6 +74,11 @@ export const DEFAULT_SETTINGS: Settings = {
   renderSeconds: 8,
   renderFps: 30,
   renderSize: '1920x1080',
+  syncUrl: '',
+  syncToken: '',
+  syncDeviceName: '',
+  syncSince: 0,
+  syncLastAt: 0,
 };
 
 export function readJson<T>(file: string, fallback: T): T {
@@ -319,8 +324,11 @@ export class Vault {
       focuses: this.focuses,
       skills: this.skills(),
       // The GitHub token stays on the server; the browser only learns if one is saved.
-      settings: { ...this.settings, githubToken: '' } as unknown as Settings,
+      settings: { ...this.settings, githubToken: '', syncToken: '' } as unknown as Settings,
       hasGithubToken: Boolean(this.settings.githubToken),
+      syncPaired: Boolean(this.settings.syncToken),
+      syncDeviceName: this.settings.syncDeviceName || '',
+      syncLastAt: this.settings.syncLastAt || 0,
       stats: this.stats,
       engines: detectEngines(),
       styles: [...BUILTIN_STYLES, ...this.customStyles],
