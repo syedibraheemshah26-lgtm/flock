@@ -2,159 +2,35 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Flock phone</title>
 <style>
-  :root{--bg:#0b0d12;--panel:#141922;--line:#252b38;--ink:#e8ecf4;--muted:#9aa3b5;--accent:#ff8a3d}
-  *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,sans-serif}
-  .wrap{max-width:520px;margin:0 auto;padding:18px}
-  h1{font-size:22px;margin:0 0 4px}
-  .muted{color:var(--muted);font-size:13px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}
-  input,textarea{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0e1219;color:var(--ink);font-size:15px;margin:6px 0}
-  button{background:linear-gradient(120deg,#ff8a3d,#ff6b4a);color:#171310;border:0;border-radius:10px;padding:10px 14px;font-weight:650;font-size:15px;cursor:pointer}
-  button.ghost{background:#fff1;border:1px solid var(--line);color:var(--ink)}
-  .row{display:flex;gap:8px;align-items:center}
-  .chat{padding:10px;border:1px solid var(--line);border-radius:10px;margin:6px 0;cursor:pointer}
-  .chat b{display:block}
-  .msg{padding:8px 10px;border-radius:10px;margin:6px 0;max-width:88%;white-space:pre-wrap}
-  .msg.user{background:#ff8a3d22;margin-left:auto}
-  .msg.assistant{background:#1a2230}
-  .msg.system{background:#3a1717;color:#ffb4a8;font-size:13px}
-  .err{background:#3a1717;border:1px solid #7a2b2b;color:#ffb4a8;border-radius:10px;padding:10px;margin:8px 0;font-size:13px}
-  .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  body{margin:0;background:#0b0d12;color:#e8ecf4;font:16px system-ui;padding:24px}
+  .card{max-width:420px;margin:40px auto;background:#141922;border:1px solid #252b38;border-radius:14px;padding:22px}
+  input{width:100%;padding:11px;border-radius:10px;border:1px solid #252b38;background:#0e1219;color:#e8ecf4;font-size:15px;margin:8px 0}
+  button{background:linear-gradient(120deg,#ff8a3d,#ff6b4a);color:#171310;border:0;border-radius:10px;padding:11px 16px;font-weight:650;font-size:15px;cursor:pointer;width:100%}
+  .muted{color:#9aa3b5;font-size:13px;margin:8px 0}
+  .err{color:#ffb4a8;font-size:13px;margin:8px 0}
 </style>
 </head>
 <body>
-<div class="wrap" id="app"></div>
+<div class="card">
+  <h2 style="margin:0 0 6px">Flock</h2>
+  <p class="muted">Type your cloud address to open your synced workspace on this phone.</p>
+  <p class="muted">It looks like <code>https://flock-xxxx.apps.bot-hosting.cloud</code></p>
+  <input id="url" placeholder="https://flock.apps.bot-hosting.cloud" />
+  <button onclick="go()">Open Flock</button>
+  <div id="err" class="err"></div>
+</div>
 <script>
-  const $ = (id) => document.getElementById(id);
-  const base = () => (localStorage.getItem('flock_api_base') || '').replace(/\/+$/, '');
-  const token = () => localStorage.getItem('flock_token') || '';
-  const deviceId = () => {
-    let d = localStorage.getItem('flock_device_id');
-    if (!d) { d = 'phone_' + Math.random().toString(36).slice(2, 12); localStorage.setItem('flock_device_id', d); }
-    return d;
-  };
-  const headers = () => ({ 'content-type': 'application/json', 'x-flock-device-token': token() });
-
-  function render(html){ $('app').innerHTML = html; }
-
-  async function api(path, opts){ 
-    const r = await fetch(base() + path, Object.assign({ headers: headers() }, opts || {}));
-    const t = await r.text(); let d = null; try { d = t ? JSON.parse(t) : null; } catch { d = t; }
-    if (!r.ok) throw new Error((d && d.error) || t || ('HTTP ' + r.status));
-    return d;
-  }
-
-  function setupScreen(prefill){
-    render(`
-      <h1>Flock</h1>
-      <p class="muted">Type your cloud address to sign in and see your synced chats.</p>
-      <div class="card">
-        <input id="url" placeholder="https://flock.apps.bot-hosting.cloud" value="${prefill || ''}" />
-        <button onclick="saveUrl()">Continue</button>
-      </div>
-    `);
-  }
-
-  function saveUrl(){
-    const v = $('url').value.trim();
-    if (!v) return;
+  const saved = localStorage.getItem('flock_api_base');
+  if (saved) { location.replace('www/index.html'); }
+  function go() {
+    const v = document.getElementById('url').value.trim();
+    if (!v) { document.getElementById('err').textContent = 'Type the cloud address first.'; return; }
     localStorage.setItem('flock_api_base', v);
-    showAuth();
+    location.replace('www/index.html');
   }
-
-  function showAuth(){
-    render(`
-      <div class="top"><h1>Flock</h1><button class="ghost" onclick="localStorage.removeItem('flock_api_base');setupScreen('')">Change address</button></div>
-      <div class="card">
-        <input id="email" type="email" placeholder="Email" />
-        <input id="password" type="password" placeholder="Password" />
-        <div class="row">
-          <button onclick="auth('signin')">Sign in</button>
-          <button class="ghost" onclick="auth('signup')">Make account</button>
-        </div>
-      </div>
-      <div id="err"></div>
-    `);
-  }
-
-  async function auth(mode){
-    try {
-      const d = await api('/api/auth/' + mode, { method: 'POST', body: JSON.stringify({ email: $('email').value, password: $('password').value, name: 'Phone' }) });
-      localStorage.setItem('flock_token', d.token);
-      localStorage.setItem('flock_email', d.user.email);
-      showChats();
-    } catch (e) { $('err').innerHTML = '<div class="err">' + e.message + '</div>'; }
-  }
-
-  let chatsCache = [];
-  async function showChats(){
-    render(`<div class="top"><h1>Chats</h1><button class="ghost" onclick="localStorage.clear();location.reload()">Sign out</button></div><p class="muted">Loading synced chats…</p>`);
-    try {
-      const d = await api('/api/sync/changes?since=0');
-      const docs = d.docs || [];
-      const chatDocs = docs.filter(x => /\/chats\/[^/]+\.json$/.test(x.path));
-      const chats = chatDocs.map(x => { try { return JSON.parse(x.body); } catch { return null; } }).filter(Boolean);
-      chatsCache = chats;
-      let html = `<div class="top"><h1>Chats</h1><button class="ghost" onclick="localStorage.clear();location.reload()">Sign out</button></div>`;
-      html += `<p class="muted">${chats.length} chat${chats.length===1?'':'s'} synced from your devices.</p>`;
-      if (!chats.length) html += `<div class="card"><p class="muted">No chats yet. Start one on your desktop; it will appear here after sync.</p></div>`;
-      for (const c of chats.sort((a,b)=>b.updatedAt-a.updatedAt)) {
-        const last = (c.messages||[]).filter(m=>m.role==='assistant').slice(-1)[0];
-        html += `<div class="chat" onclick="openChat('${c.id}')"><b>${escape(c.title||'Chat')}</b><span class="muted">${escape((last?.text||'').slice(0,80))}</span></div>`;
-      }
-      html += `<div style="margin-top:12px"><button class="ghost" onclick="showChats()">Refresh</button></div>`;
-      render(html);
-    } catch (e) { render(`<div class="err">${e.message}</div><button onclick="showChats()">Retry</button>`); }
-  }
-
-  function escape(s){ return String(s||'').replace(/[&<>]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c])); }
-
-  function openChat(id){
-    const c = chatsCache.find(x=>x.id===id);
-    if (!c) return showChats();
-    let html = `<div class="top"><h1>${escape(c.title)}</h1><button class="ghost" onclick="showChats()">Back</button></div>`;
-    html += `<div id="msgs">`;
-    for (const m of (c.messages||[])) {
-      if (m.role==='user' || m.role==='assistant' || m.role==='system') {
-        html += `<div class="msg ${m.role}">${escape(m.text||'')}</div>`;
-      }
-    }
-    html += `</div>`;
-    html += `<div class="card"><textarea id="reply" rows="3" placeholder="Send a message to run on your desktop…"></textarea><button onclick="sendMsg('${c.id}','${c.projectId||''}')">Send</button><div id="status" class="muted" style="margin-top:6px"></div></div>`;
-    render(html);
-  }
-
-  async function sendMsg(chatId, projectId){
-    const text = $('reply').value.trim();
-    if (!text) return;
-    $('status').textContent = 'Sending to your desktop…';
-    try {
-      const r = await api('/api/relay/send', { method: 'POST', body: JSON.stringify({ chatId, projectId, text, deviceId: deviceId() }) });
-      pollResult(r.jobId);
-    } catch (e) { $('status').innerHTML = '<span style="color:#ffb4a8">'+e.message+'</span>'; }
-  }
-
-  async function pollResult(jobId){
-    for (let i=0;i<120;i++){
-      await new Promise(r=>setTimeout(r,2000));
-      try {
-        const r = await api('/api/relay/result/' + jobId);
-        if (r.status === 'done') { $('status').textContent = 'Done. Refreshing chats…'; setTimeout(showChats, 1500); return; }
-        if (r.status === 'failed') { $('status').innerHTML = '<span style="color:#ffb4a8">'+(r.error||'Failed')+'</span>'; return; }
-        $('status').textContent = 'Running on your desktop…';
-      } catch (e) { /* keep polling */ }
-    }
-    $('status').textContent = 'Timed out. Try refresh.';
-  }
-
-  // boot
-  if (!base()) setupScreen('');
-  else if (!token()) showAuth();
-  else showChats();
 </script>
 </body>
 </html>
