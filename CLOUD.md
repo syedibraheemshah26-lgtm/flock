@@ -43,6 +43,36 @@ With these set, the host serves:
 Every account's sync space is separate. One person's chats never appear in
 another person's pull.
 
+## Get the two app files
+
+A Windows installer needs Windows tools, and an APK needs the Android tools.
+The cloud host has neither, so **GitHub builds both for you** and puts them on
+the Releases page of the `syedibraheemshah26-lgtm/flock` repository.
+
+- Desktop: `https://github.com/syedibraheemshah26-lgtm/flock/releases/tag/desktop-app`
+  gives `Flock-desktop-Setup.exe` (Windows) and `Flock-desktop.AppImage` (Linux).
+- Phone: `https://github.com/syedibraheemshah26-lgtm/flock/releases/tag/phone-app`
+  gives `Flock-phone.apk` (Android).
+
+You must be signed in to GitHub to download, because the repository is private.
+
+To build them again after a code change: open the repository's **Actions** tab,
+pick **Build desktop app** or **Build phone APK**, and press **Run workflow**.
+The job takes about five minutes and refreshes that same Release.
+
+### The phone app
+
+The APK is a window onto your own Flock server. It is 13 KB because it holds no
+agent of its own.
+
+1. Install the APK on the phone. Android asks you to allow an install from your
+   browser the first time; that is expected, the app is unsigned by a shop key.
+2. In the desktop app, open the **Flock** menu and turn on **Phone access (this Wi-Fi)**.
+3. In the desktop app, open **Settings → Remote control**. It shows an address
+   like `http://192.168.1.5:3000/?token=abc123`.
+4. Open the phone app and type that whole address, including `?token=…`.
+5. Keep the phone on the same Wi-Fi. The desktop must be running.
+
 ## Put the download files on the host
 
 Make a folder `downloads` inside the folder from `FLOCK_HOME` (for example `/home/container/data/home/downloads`). Put files there:
