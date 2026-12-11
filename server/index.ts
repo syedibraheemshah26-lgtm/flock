@@ -11,7 +11,7 @@ import { hasGit, mergeBranch, worktreeAdd } from './git';
 import { Runner } from './runner';
 import { FLOCK_HOME, newId, now, providerHasKey, setProviderKey, Vault } from './vault';
 import { initStore, storeStats } from './store';
-import { detectEngines, ENGINES, installDir, isPhoneRuntime, findNpmCli, hasNpmBinary, runNpmInProcess } from './engines';
+import { detectEngines, ENGINES, installDir, isPhoneRuntime, findNpmCli, hasNpmBinary, runNpmInProcess, safeSpawn, safeSpawnSync } from './engines';
 import { buildGraph, graphSummary, hasGraph, hasPython } from './graphify';
 import { skillForStyle, studioPrompt } from './studio';
 import { renderConfig, startCloudRender } from './render';
@@ -64,7 +64,7 @@ app.get('/login', (_req, res) => {
   <style>body{margin:0;height:100vh;display:grid;place-items:center;background:#0b0d12;color:#e8ecf4;font:14px system-ui}
   form{background:#151922;border:1px solid #252b38;border-radius:14px;padding:22px;display:flex;flex-direction:column;gap:10px;width:280px}
   h1{font-size:16px;margin:0 0 6px}input{padding:9px;border-radius:9px;border:1px solid #252b38;background:#10131a;color:inherit}
-  button{padding:9px;border-radius:9px;border:0;background:#ff8a3d;color:#12151c;font-weight:600}</style></head>
+  button{padding:9px;border-radius:9px;border:0;background:#4ade80;color:#0a1f12;font-weight:600}</style></head>
   <body><form method="post" action="/login"><h1>Flock</h1><input name="password" type="password" placeholder="Password" autofocus>
   <button type="submit">Open</button><small style="color:#8b95a8">Your own server, your own agents.</small></form></body></html>`);
 });
@@ -285,6 +285,7 @@ app.post('/api/projects/:id/open-editor', (req, res) => {
   if (!project) return res.status(404).json({ error: 'not found' });
   const editor = vault.settings.editor || 'code';
   const cmd = editor === 'system' ? 'xdg-open' : editor;
+  if (isPhoneRuntime()) return res.json({ ok: false, text: 'A phone cannot open a desktop editor. The folder is ' + project.folder });
   try {
     spawn(cmd, [project.folder], { detached: true, stdio: 'ignore' }).unref();
     res.json({ ok: true, text: `Opening with ${cmd}.` });
@@ -517,11 +518,12 @@ app.post('/api/engines/:id/install', async (req, res) => {
         return `${def.label} is installed. Graphify skipped (no Python on this device).`;
       }
       send('--- Setting up Graphify (project map) ---');
-      const pipBin = spawnSync('pip3', ['--version'], { timeout: 3000 }).error ? 'pip' : 'pip3';
+      const pipBin = safeSpawnSync('pip3', ['--version'], { timeout: 3000 }).error ? 'pip' : 'pip3';
       const ok = await new Promise<boolean>((resolve) => {
         let child: any;
         try {
-          child = spawn(pipBin, ['install', '--quiet', 'graphifyy'], { cwd: dir, env: process.env });
+          child = safeSpawn(pipBin, ['install', '--quiet', 'graphifyy'], { cwd: dir, env: process.env });
+          if (!child) throw new Error('pip could not start');
         } catch (e) {
           send(`pip could not start: ${String(e)}`);
           resolve(false);
@@ -547,7 +549,8 @@ app.post('/api/engines/:id/install', async (req, res) => {
     };
 
     if (!phone && hasNpmBinary()) {
-      const child = spawn('npm', args, { cwd: dir, env: process.env });
+      const child = safeSpawn('npm', args, { cwd: dir, env: process.env });
+      if (!child) { finish(1, 'npm could not start on this device.'); return; }
       let out = '';
       const keep = (chunk: Buffer) => {
         const s2 = chunk.toString();
@@ -903,7 +906,15 @@ app.post('/api/exec', (req, res) => {
   const runId = newId('run');
   res.json({ runId });
 
-  const child = spawn('bash', ['-lc', cmd], { cwd: project.folder, env: process.env });
+  if (isPhoneRuntime()) {
+    emit({ type: 'term', runId, chunk: '\nThis needs a desktop computer. A phone cannot run commands here.\n', done: true, code: -1 });
+    return;
+  }
+  let child: import('node:child_process').ChildProcessWithoutNullStreams | null = null;
+  try { child = spawn('bash', ['-lc', cmd], { cwd: project.folder, env: process.env }) as import('node:child_process').ChildProcessWithoutNullStreams; } catch (err) {
+    emit({ type: 'term', runId, chunk: `\nCould not start: ${String(err)}\n`, done: true, code: -1 });
+    return;
+  }
   const push = (chunk: string) => emit({ type: 'term', runId, chunk, done: false });
   child.stdout.on('data', (c: Buffer) => push(c.toString()));
   child.stderr.on('data', (c: Buffer) => push(c.toString()));

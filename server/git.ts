@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from 'node:child_process';
+import { safeSpawnSync, isPhoneRuntime } from './engines';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -14,7 +14,8 @@ const ENV = {
 };
 
 export function hasGit(): boolean {
-  return spawnSync('git', ['--version'], { stdio: 'ignore' }).status === 0;
+  if (isPhoneRuntime()) return false;
+  return safeSpawnSync('git', ['--version'], { stdio: 'ignore' }).status === 0;
 }
 
 function shadowGitDir(folder: string): string {
@@ -23,7 +24,7 @@ function shadowGitDir(folder: string): string {
 
 function run(folder: string, args: string[], gitDir?: string): { ok: boolean; out: string } {
   const full = gitDir ? ['--git-dir', gitDir, '--work-tree', folder, ...args] : ['-C', folder, ...args];
-  const r = spawnSync('git', full, {
+  const r = safeSpawnSync('git', full, {
     cwd: folder,
     env: { ...process.env, ...ENV },
     encoding: 'utf8',
@@ -39,7 +40,7 @@ export function initShadow(folder: string): string | null {
   if (!fs.existsSync(g)) {
     fs.mkdirSync(path.dirname(g), { recursive: true });
     try {
-      execFileSync('git', ['init', '--bare', g], { stdio: 'ignore', timeout: 20_000 });
+      if (safeSpawnSync('git', ['init', '--bare', g], { stdio: 'ignore', timeout: 20_000 }).status !== 0) return null;
     } catch {
       return null;
     }

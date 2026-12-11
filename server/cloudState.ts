@@ -38,7 +38,7 @@ export function mountCloudState(app: Express): void {
     const map = docsMap(owner);
 
     const defaultSettings = {
-      theme: 'dark', uiTheme: 'midnight', skin: 'default', cardOpacity: 1, wallpaper: 'none',
+      theme: 'dark', uiTheme: 'forest', skin: 'mint', cardOpacity: 1, wallpaper: 'none',
       canvasOnly: false, editor: 'code', reduceMotion: false, githubRepo: '', githubBranch: 'main',
       githubToken: '', renderSeconds: 8, renderFps: 30, renderSize: '1920x1080',
       syncUrl: '', syncToken: '', syncEmail: '', syncDeviceId: '', syncDeviceName: '', syncSince: 0, syncLastAt: 0,

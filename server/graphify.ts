@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { safeSpawn, safeSpawnSync } from './engines';
 
 export interface GraphSummary {
   path: string;
@@ -59,7 +59,7 @@ export function hasPython(): boolean {
   if (process.env.FLOCK_PHONE === '1' || process.env.FLOCK_INSTALL_DIR) return false;
   for (const bin of ['python3', 'python']) {
     try {
-      const out = spawnSync(bin, ['--version'], { timeout: 3000, encoding: 'utf8' });
+      const out = safeSpawnSync(bin, ['--version'], { timeout: 3000, encoding: 'utf8' });
       if (!out.error) return true;
     } catch { /* ignore */ }
   }
@@ -73,7 +73,7 @@ export function buildGraph(folder: string): Promise<{ ok: boolean; text: string 
       resolve({ ok: false, text: 'Python is not available on this device. Install Python, then: pip install graphifyy' });
       return;
     }
-    const python = spawnSync('python3', ['--version'], { timeout: 3000 }).error ? 'python' : 'python3';
+    const python = safeSpawnSync('python3', ['--version'], { timeout: 3000 }).error ? 'python' : 'python3';
     // Try the module form first, then the CLI entry point.
     const attempts: { cmd: string; args: string[] }[] = [
       { cmd: python, args: ['-m', 'graphify', folder, '--code-only'] },
@@ -86,7 +86,8 @@ export function buildGraph(folder: string): Promise<{ ok: boolean; text: string 
         return;
       }
       const { cmd, args } = attempts[i++];
-      const child = spawn(cmd, args, { cwd: folder, env: process.env });
+      const child = safeSpawn(cmd, args, { cwd: folder, env: process.env });
+      if (!child) { resolve({ ok: false, text: 'Python is not available on this device. Install Python, then: pip install graphifyy' }); return; }
       let out = '';
       let err = '';
       child.stdout.on('data', (c: Buffer) => { out += c.toString(); });

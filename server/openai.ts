@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { isPhoneRuntime, PHONE_NO_SPAWN, safeSpawnSync } from './engines';
 import type { PermissionMode, Step, Usage } from '../shared/types';
 import { newId, now } from './vault';
 
@@ -168,7 +168,8 @@ function runTool(name: string, args: Record<string, string>, workdir: string, pe
       if (readOnly && /(>|rm |mv |cp |sed -i|git (commit|push|reset))/i.test(command)) {
         return { text: 'Read only mode: that command can change files.', ok: false, stepKind: 'bash', label: `$ ${command.slice(0, 70)}`, lines: 0 };
       }
-      const res = spawnSync('bash', ['-lc', command], { cwd: workdir, encoding: 'utf8', timeout: 120_000 });
+      if (isPhoneRuntime()) return { text: PHONE_NO_SPAWN, ok: false, stepKind: 'bash', label: `$ ${command.slice(0, 70)}`, lines: 0 };
+      const res = safeSpawnSync('bash', ['-lc', command], { cwd: workdir, encoding: 'utf8', timeout: 120_000 });
       const out = `${res.stdout || ''}${res.stderr || ''}`.trim().slice(-MAX_OUT);
       return { text: out || `Exit ${res.status ?? 0} with no output.`, ok: (res.status ?? 0) === 0, stepKind: 'bash', label: `$ ${command.slice(0, 70)}`, lines: 0 };
     }

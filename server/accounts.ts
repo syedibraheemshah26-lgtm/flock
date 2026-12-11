@@ -1,10 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import type { Account, Chat, Usage } from '../shared/types';
 import { FLOCK_HOME, newId, now, type Vault } from './vault';
-import { engine, engineBin } from './engines';
+import { engine, engineBin, isPhoneRuntime, PHONE_NO_SPAWN, safeSpawn } from './engines';
 import type { CliEngineId } from '../shared/types';
 
 // The account stack: each Claude account keeps its own CLAUDE_CONFIG_DIR, so the
@@ -215,8 +214,10 @@ export class AccountStack {
       // The harness takes an API key, so there is no link to open.
       return { ok: false, text: `${def.hint(a.configDir)}\n\nFlock keeps the key in this account's folder and hands it to the harness as DEEPSEEK_API_KEY.` };
     }
+    if (isPhoneRuntime()) return { ok: false, text: PHONE_NO_SPAWN };
     return new Promise((resolve) => {
-      const child = spawn(engineBin(def.id), def.loginArgs, { env: this.env(a), cwd: a.configDir });
+      const child = safeSpawn(engineBin(def.id), def.loginArgs, { env: this.env(a), cwd: a.configDir });
+      if (!child) { resolve({ ok: false, text: `The ${def.command} command was not found on this machine. ${def.install}` }); return; }
       let out = '';
       let url: string | undefined;
       const onData = (chunk: Buffer) => {
@@ -253,12 +254,14 @@ export class AccountStack {
     const a = this.get(id);
     if (!a) return { ok: false, text: 'Unknown account.' };
     const def = engine(a.engine || 'claude');
+    if (isPhoneRuntime()) return { ok: false, text: PHONE_NO_SPAWN };
     return new Promise((resolve) => {
-      const child = spawn(
+      const child = safeSpawn(
         engineBin(def.id),
         def.testArgs(),
         { env: this.env(a), cwd: os.tmpdir() },
       );
+      if (!child) { resolve({ ok: false, text: `The ${def.command} command was not found. ${def.install}` }); return; }
       let out = '';
       child.stdout.on('data', (c) => (out += c.toString()));
       child.stderr.on('data', (c) => (out += c.toString()));

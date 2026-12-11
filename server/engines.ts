@@ -5,7 +5,7 @@ const require = createRequire(
 );
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import type { CliEngineId, EngineInfo, PermissionMode } from '../shared/types';
 import { providerModel, type TurnProvider, writeCodexProvider, writeDeepseekProvider, writeOpencodeProvider } from './brain';
 
@@ -67,7 +67,28 @@ export function installDir(): string {
  * kill the whole embedded server.
  */
 export function isPhoneRuntime(): boolean {
-  return Boolean(process.env.FLOCK_INSTALL_DIR) && process.env.FLOCK_DESKTOP !== '1';
+  if (process.env.FLOCK_DESKTOP === '1') return false;
+  return process.env.FLOCK_PHONE === '1' || Boolean(process.env.FLOCK_INSTALL_DIR);
+}
+
+export const PHONE_NO_SPAWN = 'This needs a desktop computer. Phones cannot run this command here, so Flock skipped it instead of closing the app.';
+
+/** spawnSync that never runs on a phone and never throws. */
+export function safeSpawnSync(cmd: string, args: string[], opts?: Record<string, unknown>):
+  { status: number | null; stdout: string; stderr: string; error?: Error } {
+  if (isPhoneRuntime()) return { status: 1, stdout: '', stderr: '', error: new Error(PHONE_NO_SPAWN) };
+  try {
+    const r: any = spawnSync(cmd, args, opts as never);
+    return { status: r.status ?? 1, stdout: String(r.stdout || ''), stderr: String(r.stderr || ''), error: r.error };
+  } catch (e: any) {
+    return { status: 1, stdout: '', stderr: '', error: e };
+  }
+}
+
+/** spawn that returns null on a phone or when the process cannot start. Never throws. */
+export function safeSpawn(cmd: string, args: string[], opts?: Record<string, unknown>): import('node:child_process').ChildProcessWithoutNullStreams | null {
+  if (isPhoneRuntime()) return null;
+  try { return spawn(cmd, args, opts as never) as import('node:child_process').ChildProcessWithoutNullStreams; } catch { return null; }
 }
 
 const ENGINE_PACKAGES: Record<CliEngineId, string> = {
@@ -265,7 +286,7 @@ function versionOf(bin: string): string {
   // die. Read the version from the installed package instead.
   if (isPhoneRuntime()) return '';
   try {
-    const out = spawnSync(bin, ['--version'], { timeout: 4000, encoding: 'utf8' });
+    const out = safeSpawnSync(bin, ['--version'], { timeout: 4000, encoding: 'utf8' });
     if (out.error) return '';
     return String(out.stdout || out.stderr || '').trim().split('\n')[0].slice(0, 40);
   } catch {
@@ -324,7 +345,7 @@ export function hasNpmBinary(): boolean {
   // Always use the in-process npm there.
   if (isPhoneRuntime()) return false;
   try {
-    const out = spawnSync('npm', ['--version'], { timeout: 3000, encoding: 'utf8' });
+    const out = safeSpawnSync('npm', ['--version'], { timeout: 3000, encoding: 'utf8' });
     return !out.error;
   } catch {
     return false;

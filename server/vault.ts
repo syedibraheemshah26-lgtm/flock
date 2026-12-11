@@ -62,8 +62,8 @@ export const now = () => Date.now();
 
 export const DEFAULT_SETTINGS: Settings = {
   theme: 'dark',
-  uiTheme: 'midnight',
-  skin: 'ember',
+  uiTheme: 'forest',
+  skin: 'mint',
   cardOpacity: 0.94,
   wallpaper: 'none',
   canvasOnly: false,

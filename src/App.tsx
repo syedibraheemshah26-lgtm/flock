@@ -32,6 +32,7 @@ export function App() {
   const [updBusy, setUpdBusy] = useState(false);
   const [updProgress, setUpdProgress] = useState<number | null>(null);
   const [updDismissed, setUpdDismissed] = useState(false);
+  const updDismissedUrl = useRef('');
   const [projectId, setProjectId] = useState('');
   const refreshTimer = useRef<number | null>(null);
   const started = useRef(false);
@@ -109,14 +110,14 @@ export function App() {
         const s = native.getPendingUpdate();
         if (s) {
           const o = JSON.parse(s);
-          if (o && o.url) { setUpdateInfo({ url: o.url, version: o.version || '' }); setUpdDismissed(false); }
+          if (o && o.url) { setUpdateInfo({ url: o.url, version: o.version || '' }); if (o.url !== updDismissedUrl.current) setUpdDismissed(false); }
         }
       } catch { /* ignore */ }
     };
     readPending();
     const onEvt = (e: Event) => {
       const d = (e as CustomEvent).detail;
-      if (d && d.url) { setUpdateInfo({ url: d.url, version: d.version || '' }); setUpdDismissed(false); }
+      if (d && d.url) { setUpdateInfo({ url: d.url, version: d.version || '' }); if (d.url !== updDismissedUrl.current) setUpdDismissed(false); }
     };
     window.addEventListener('flock-update', onEvt);
     // Keep checking while the app is open. The native side may answer minutes
@@ -173,9 +174,9 @@ export function App() {
 
   useEffect(() => {
     if (!state) return;
-    document.documentElement.dataset.skin = state.settings.skin;
+    document.documentElement.dataset.skin = state.settings.skin === 'ember' ? 'mint' : state.settings.skin;
     document.documentElement.dataset.motion = state.settings.reduceMotion ? 'off' : 'on';
-    document.documentElement.dataset.ui = state.settings.uiTheme || 'midnight';
+    document.documentElement.dataset.ui = state.settings.uiTheme === 'midnight' ? 'forest' : (state.settings.uiTheme || 'forest');
     document.documentElement.style.setProperty('--card-opacity-pct', String(Math.round(state.settings.cardOpacity * 100)));
   }, [state?.settings.skin, state?.settings.uiTheme, state?.settings.cardOpacity]);
 
@@ -341,7 +342,7 @@ export function App() {
         ))}
       </div>
 
-      {updateInfo && !updDismissed ? (
+      {updateInfo && !updDismissed && !panel && !paletteOpen ? (
         <div className="modal-back">
           <div className="modal update-modal" style={{ maxWidth: 420 }} role="dialog" aria-label="Update available">
             <div className="modal-head"><h3>Update available</h3></div>
@@ -350,7 +351,7 @@ export function App() {
               {updBusy ? (
                 <div style={{ marginTop: 10 }}>
                   <div style={{ height: 8, background: 'var(--line)', borderRadius: 4, overflow: 'hidden' }}>
-                    <div style={{ height: '100%', width: `${updProgress !== null && updProgress >= 0 ? updProgress : 0}%`, background: 'var(--accent)', transition: 'width .3s' }} />
+                    <div style={{ height: '100%', width: `${updProgress !== null && updProgress >= 0 ? updProgress : 0}%`, background: 'var(--ok)', transition: 'width .3s' }} />
                   </div>
                   <div className="hint" style={{ marginTop: 6 }}>
                     {updProgress !== null && updProgress >= 0 ? `${updProgress}%` : 'Downloading…'}
@@ -359,7 +360,7 @@ export function App() {
               ) : null}
             </div>
             <div className="modal-foot">
-              <button className="btn ghost" disabled={updBusy} onClick={() => setUpdDismissed(true)}>Later</button>
+              <button className="btn ghost" disabled={updBusy} onClick={() => { updDismissedUrl.current = updateInfo.url; setUpdDismissed(true); }}>Later</button>
               <button className="btn primary" disabled={updBusy} onClick={() => {
                 const native = (window as unknown as { FlockNative?: { startUpdate: (u: string) => void } }).FlockNative;
                 if (native) { setUpdBusy(true); setUpdProgress(0); native.startUpdate(updateInfo.url); }

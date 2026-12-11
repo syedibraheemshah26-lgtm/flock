@@ -15,14 +15,14 @@ const HTML = (downloads: { desktop: string | null; android: string | null; apkNa
 <title>Flock — many agents, one canvas</title>
 <meta name="description" content="Flock runs coding agents on one canvas, on your own computer. Your work syncs between your devices. Nothing runs on the cloud.">
 <style>
-  :root{--bg:#0b0d12;--panel:#141922;--line:#252b38;--ink:#e8ecf4;--muted:#9aa3b5;--accent:#ff8a3d}
+  :root{--bg:#0b0d12;--panel:#141922;--line:#252b38;--ink:#e8ecf4;--muted:#9aa3b5;--accent:#7fe0a8}
   *{box-sizing:border-box}
   body{margin:0;background:radial-gradient(900px 500px at 20% -10%,#2a1c12 0,transparent 60%),radial-gradient(800px 500px at 90% 0,#12203a 0,transparent 55%),var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
   .wrap{max-width:880px;margin:0 auto;padding:56px 20px 72px}
   .eyebrow{display:inline-flex;gap:8px;align-items:center;border:1px solid var(--line);background:rgba(20,25,34,.7);padding:6px 12px;border-radius:999px;font-size:13px;color:var(--muted)}
   .eyebrow b{color:var(--accent);font-weight:700}
   h1{font-size:clamp(38px,7vw,64px);line-height:1.02;margin:22px 0 14px;letter-spacing:-.02em}
-  h1 span{background:linear-gradient(92deg,#ff8a3d,#ffb25e 45%,#ff6b4a);-webkit-background-clip:text;background-clip:text;color:transparent}
+  h1 span{background:linear-gradient(92deg,#7fe0a8,#b9f4cf 45%,#5fd68a);-webkit-background-clip:text;background-clip:text;color:transparent}
   .lead{color:var(--muted);max-width:620px;font-size:18px;margin:0 0 30px}
   .cards{display:grid;grid-template-columns:1fr 1fr;gap:14px}
   @media(max-width:640px){.cards{grid-template-columns:1fr}}
@@ -30,7 +30,7 @@ const HTML = (downloads: { desktop: string | null; android: string | null; apkNa
   .card h2{margin:0 0 6px;font-size:19px}
   .card p{margin:0 0 16px;color:var(--muted);font-size:14.5px}
   .btn{display:inline-flex;align-items:center;gap:8px;border-radius:12px;padding:12px 18px;font-weight:650;text-decoration:none;font-size:15px;border:1px solid transparent}
-  .btn.primary{background:linear-gradient(120deg,#ff8a3d,#ff6b4a);color:#171310}
+  .btn.primary{background:linear-gradient(120deg,#7fe0a8,#5fd68a);color:#0a1f12}
   .btn.ghost{background:#fff1;border-color:var(--line);color:var(--ink)}
   .btn[aria-disabled="true"]{opacity:.55;pointer-events:none}
   .top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:8px}
@@ -50,7 +50,7 @@ const HTML = (downloads: { desktop: string | null; android: string | null; apkNa
   .row{display:flex;gap:14px;background:rgba(20,25,34,.6);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
   .row b{display:block}
   .row p{margin:2px 0 0;color:var(--muted);font-size:14.5px}
-  .num{flex:none;width:30px;height:30px;border-radius:50%;background:#ff8a3d22;color:var(--accent);display:grid;place-items:center;font-weight:700;font-size:14px;border:1px solid #ff8a3d55}
+  .num{flex:none;width:30px;height:30px;border-radius:50%;background:#7fe0a822;color:var(--accent);display:grid;place-items:center;font-weight:700;font-size:14px;border:1px solid #7fe0a855}
   footer{margin-top:40px;color:var(--muted);font-size:13px}
   code{background:#fff1;padding:1px 6px;border-radius:6px}
 </style>
@@ -106,7 +106,7 @@ const AUTH_PAGE = (mode: 'signin' | 'signup', error: string, notice: string) => 
 <title>${mode === 'signup' ? 'Sign up' : 'Sign in'} — Flock</title>
 <meta name="description" content="Sign ${mode === 'signup' ? 'up for' : 'in to'} Flock sync. Your work follows you between your devices.">
 <style>
-  :root{--bg:#0b0d12;--panel:#141922;--line:#252b38;--ink:#e8ecf4;--muted:#9aa3b5;--accent:#ff8a3d}
+  :root{--bg:#0b0d12;--panel:#141922;--line:#252b38;--ink:#e8ecf4;--muted:#9aa3b5;--accent:#7fe0a8}
   *{box-sizing:border-box}
   body{margin:0;background:radial-gradient(900px 500px at 20% -10%,#2a1c12 0,transparent 60%),var(--bg);color:var(--ink);font:16px/1.55 system-ui,-apple-system,"Segoe UI",sans-serif}
   .wrap{max-width:880px;margin:0 auto;padding:24px 20px 72px}
@@ -118,7 +118,7 @@ const AUTH_PAGE = (mode: 'signin' | 'signup', error: string, notice: string) => 
   .field label{display:block;font-size:13px;color:var(--muted);margin-bottom:5px}
   .field input{width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#0e1219;color:var(--ink);font-size:15px}
   .btn{display:inline-flex;align-items:center;gap:8px;border-radius:12px;padding:12px 18px;font-weight:650;text-decoration:none;font-size:15px;border:1px solid transparent;width:100%;justify-content:center;margin-top:6px;cursor:pointer}
-  .btn.primary{background:linear-gradient(120deg,#ff8a3d,#ff6b4a);color:#171310}
+  .btn.primary{background:linear-gradient(120deg,#7fe0a8,#5fd68a);color:#0a1f12}
   .links{text-align:center;margin-top:14px;font-size:14px;color:var(--muted)}
   .links a{color:var(--accent);text-decoration:none}
   .err{background:#3a1717;border:1px solid #7a2b2b;color:#ffb4a8;border-radius:10px;padding:10px 12px;font-size:14px;margin-bottom:12px}

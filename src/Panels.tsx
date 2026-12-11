@@ -338,12 +338,16 @@ function AccountsPanel() {
 }
 
 const THEMES = [
-  { id: 'midnight', name: 'Midnight', bg: '#0b0d12', panel: '#151922', accent: '#ff8a3d' },
+  { id: 'forest', name: 'Forest', bg: '#0c1712', panel: '#13241b', accent: '#7fe0a8' },
+  { id: 'meadow', name: 'Meadow', bg: '#f2f8f0', panel: '#ffffff', accent: '#3fa873' },
+  { id: 'sage', name: 'Sage', bg: '#101613', panel: '#19211d', accent: '#9fd8b4' },
+  { id: 'mint-light', name: 'Mint light', bg: '#eef7ef', panel: '#ffffff', accent: '#57b98a' },
+  { id: 'midnight', name: 'Midnight', bg: '#0b0d12', panel: '#151922', accent: '#7fe0a8' },
   { id: 'graphite', name: 'Graphite', bg: '#101214', panel: '#1a1d21', accent: '#e2e8f0' },
   { id: 'dusk', name: 'Dusk', bg: '#141020', panel: '#1e1630', accent: '#c084fc' },
   { id: 'neon', name: 'Neon', bg: '#05060f', panel: '#0e1124', accent: '#22d3ee' },
-  { id: 'daylight', name: 'Daylight', bg: '#f4f6fb', panel: '#ffffff', accent: '#ea580c' },
-  { id: 'paper', name: 'Paper', bg: '#f1ebdf', panel: '#fffdf7', accent: '#a16207' },
+  { id: 'daylight', name: 'Daylight', bg: '#f4f6fb', panel: '#ffffff', accent: '#57b98a' },
+  { id: 'paper', name: 'Paper', bg: '#f1ebdf', panel: '#fffdf7', accent: '#9fd8b4' },
 ];
 
 function ProvidersPanel() {
@@ -453,7 +457,7 @@ function SettingsPanel({ project }: { project?: Project }) {
           {THEMES.map((t) => (
             <button
               key={t.id}
-              className={`theme-card${(s.uiTheme || 'midnight') === t.id ? ' on' : ''}`}
+              className={`theme-card${(s.uiTheme || 'forest') === t.id ? ' on' : ''}`}
               onClick={() => void save({ uiTheme: t.id })}
               title={t.name}
             >
@@ -477,11 +481,12 @@ function SettingsPanel({ project }: { project?: Project }) {
           <div className="field">
             <label>Accent</label>
             <select value={s.skin} onChange={(e) => void save({ skin: e.target.value })}>
-              <option value="ember">Ember</option>
               <option value="mint">Mint</option>
+              <option value="lime">Lime</option>
               <option value="violet">Violet</option>
               <option value="ocean">Ocean</option>
               <option value="rose">Rose</option>
+              <option value="ember">Ember</option>
             </select>
           </div>
           <div className="field">

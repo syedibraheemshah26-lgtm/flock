@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Account, Chat, ChatMessage, ServerEvent, Step, Usage } from '../shared/types';
@@ -10,7 +10,7 @@ import { digestChat, runDemoTurn, truncate } from './demo';
 import { restore, snapshot } from './git';
 import { claudeBin, hasClaudeCli, newId, now, providerKey, type Vault } from './vault';
 import { runOpenAiTurn } from './openai';
-import { engine, engineBin, engineFound, type CliEngine } from './engines';
+import { engine, engineBin, engineFound, isPhoneRuntime, PHONE_NO_SPAWN, safeSpawn, type CliEngine } from './engines';
 import { extractHtml } from './studio';
 import { graphSummary } from './graphify';
 import type { CliEngineId } from '../shared/types';
@@ -587,7 +587,8 @@ export class Runner {
       else args.push('--resume', chat.sessionId);
       const env = { ...(provider ? providerEnv(def.id, provider, providerKey(provider.id)) : {}), ...this.accounts.env(account as never), ...(built.env || {}) };
       if (provider) Object.assign(env, providerEnv(def.id, provider, providerKey(provider.id)));
-      const child = spawn(cliEngine === 'claude' ? engineBin('claude') : claudeBin(), args, { cwd: workdir, env });
+      const child = safeSpawn(cliEngine === 'claude' ? engineBin('claude') : claudeBin(), args, { cwd: workdir, env });
+      if (!child) { resolve({ ok: false, limit: false, error: isPhoneRuntime() ? PHONE_NO_SPAWN : 'Could not start the agent command.', resetAt: null, usage: { inputTokens: 0, outputTokens: 0 }, lines: 0 }); return; }
       const run: TurnRun = { child, stopped: false };
       this.runs.set(chat.id, run);
 
@@ -767,7 +768,8 @@ export class Runner {
       const env = provider
         ? { ...this.accounts.env(account as never), ...providerEnv(def.id, provider, providerKey(provider.id)) }
         : this.accounts.env(account as never);
-      const child = spawn(engineBin(def.id), built.args, { cwd: workdir, env: { ...env, ...(built.env || {}) } });
+      const child = safeSpawn(engineBin(def.id), built.args, { cwd: workdir, env: { ...env, ...(built.env || {}) } });
+      if (!child) { resolve({ ok: false, limit: false, error: isPhoneRuntime() ? PHONE_NO_SPAWN : `Could not start ${def.label}. Install it with: ${def.install}`, resetAt: null, usage: { inputTokens: 0, outputTokens: 0 }, lines: 0 }); return; }
       const run: TurnRun = { child, stopped: false };
       this.runs.set(chat.id, run);
 
