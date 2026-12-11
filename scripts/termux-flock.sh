@@ -19,6 +19,7 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 
 # The 'flock' shortcut: later you just type flock and it starts (same script).
+PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 if [ ! -f "$PREFIX/bin/flock" ]; then
   cat > "$PREFIX/bin/flock" <<'EOF'
 #!/data/data/com.termux/files/usr/bin/sh
