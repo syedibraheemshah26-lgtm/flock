@@ -63,6 +63,7 @@ function EnginesTab() {
   const { state } = ui;
   const [message, setMessage] = useState('');
   const [installing, setInstalling] = useState('');
+  const [confirmInstall, setConfirmInstall] = useState<string | null>(null);
 
   const addAccount = async (engine: string) => {
     const account = await api.post<Account>('/api/accounts', { engine });
@@ -97,55 +98,64 @@ function EnginesTab() {
                   <button
                     className="btn tiny primary"
                     disabled={installing === e.id}
-                    onClick={async () => {
-                      if (!confirm(`Install ${e.label} into this app? This downloads packages and may take a minute.`)) return;
-                      setInstalling(e.id);
-                      setMessage(`Installing ${e.label}… This can take a minute.`);
-                      const lines: string[] = [];
-                      try {
-                        const headers: Record<string, string> = {};
-                        try { const dt = localStorage.getItem('flock_device_token'); if (dt) headers['x-flock-device-token'] = dt; } catch { /* ignore */ }
-                        const res = await fetch(`/api/engines/${e.id}/install`, { method: 'POST', headers });
-                        if (!res.body) throw new Error(`HTTP ${res.status}`);
-                        const reader = res.body.getReader();
-                        const dec = new TextDecoder();
-                        let buf = '';
-                        while (true) {
-                          const { done, value } = await reader.read();
-                          if (done) break;
-                          buf += dec.decode(value, { stream: true });
-                          let i: number;
-                          while ((i = buf.indexOf('\n')) >= 0) {
-                            const line = buf.slice(0, i);
-                            buf = buf.slice(i + 1);
-                            if (!line.trim()) continue;
-                            if (line.startsWith('__RESULT__')) {
-                              try {
-                                const r = JSON.parse(line.slice('__RESULT__'.length));
-                                setMessage(r.text || '');
-                                if (r.ok) ui.refresh();
-                              } catch { /* ignore */ }
-                            } else {
-                              lines.push(line);
-                              setMessage(lines.slice(-8).join('\n'));
-                            }
-                          }
-                        }
-                        if (buf.trim()) {
-                          if (buf.startsWith('__RESULT__')) {
-                            try { const r = JSON.parse(buf.slice('__RESULT__'.length)); setMessage(r.text || ''); if (r.ok) ui.refresh(); } catch { /* ignore */ }
-                          } else { lines.push(buf); setMessage(lines.slice(-8).join('\n')); }
-                        }
-                      } catch (err) {
-                        setMessage(String(err));
-                      } finally {
-                        setInstalling('');
-                      }
-                    }}
+                    onClick={() => setConfirmInstall(e.id)}
                   >
                     {installing === e.id ? 'Installing…' : `Install ${e.label}`}
                   </button>
-                  <span className="hint">Adds it to this app's folder, so no server setup is needed.</span>
+                  {confirmInstall === e.id ? (
+                    <div className="panel-card" style={{ marginTop: 8, background: 'var(--accent-soft)' }}>
+                      <div className="hint">Install {e.label} into this app? This downloads packages and may take a minute. It also sets up the tools this engine needs.</div>
+                      <div className="row">
+                        <button className="btn tiny primary" disabled={installing === e.id} onClick={async () => {
+                          setConfirmInstall(null);
+                          setInstalling(e.id);
+                          setMessage(`Installing ${e.label}… This can take a minute.`);
+                          const lines: string[] = [];
+                          try {
+                            const headers: Record<string, string> = {};
+                            try { const dt = localStorage.getItem('flock_device_token'); if (dt) headers['x-flock-device-token'] = dt; } catch { /* ignore */ }
+                            const res = await fetch(`/api/engines/${e.id}/install`, { method: 'POST', headers });
+                            if (!res.body) throw new Error(`HTTP ${res.status}`);
+                            const reader = res.body.getReader();
+                            const dec = new TextDecoder();
+                            let buf = '';
+                            while (true) {
+                              const { done, value } = await reader.read();
+                              if (done) break;
+                              buf += dec.decode(value, { stream: true });
+                              let i: number;
+                              while ((i = buf.indexOf('\n')) >= 0) {
+                                const line = buf.slice(0, i);
+                                buf = buf.slice(i + 1);
+                                if (!line.trim()) continue;
+                                if (line.startsWith('__RESULT__')) {
+                                  try {
+                                    const r = JSON.parse(line.slice('__RESULT__'.length));
+                                    setMessage(r.text || '');
+                                    if (r.ok) { ui.refresh(); }
+                                  } catch { /* ignore */ }
+                                } else {
+                                  lines.push(line);
+                                  setMessage(lines.slice(-12).join('\n'));
+                                }
+                              }
+                            }
+                            if (buf.trim()) {
+                              if (buf.startsWith('__RESULT__')) {
+                                try { const r = JSON.parse(buf.slice('__RESULT__'.length)); setMessage(r.text || ''); if (r.ok) { ui.refresh(); } } catch { /* ignore */ }
+                              } else { lines.push(buf); setMessage(lines.slice(-12).join('\n')); }
+                            }
+                          } catch (err) {
+                            setMessage(String(err));
+                          } finally {
+                            setInstalling('');
+                          }
+                        }}>Install now</button>
+                        <button className="btn tiny ghost" onClick={() => setConfirmInstall(null)}>Cancel</button>
+                      </div>
+                    </div>
+                  ) : null}
+                                    <span className="hint">Adds it to this app's folder, so no server setup is needed.</span>
                 </div>
               </div>
             )}
@@ -170,7 +180,7 @@ function EnginesTab() {
           </div>
         );
       })}
-      {message ? <div className="hint" style={{ whiteSpace: 'pre-wrap' }}>{message}</div> : null}
+      {message ? <pre className="hint" style={{ whiteSpace: 'pre-wrap', maxHeight: 180, overflow: 'auto', background: 'var(--bg-2)', padding: 8, borderRadius: 8, margin: 0 }}>{message}</pre> : null}
     </>
   );
 }

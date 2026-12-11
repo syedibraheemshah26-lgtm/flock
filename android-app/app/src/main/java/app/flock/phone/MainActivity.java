@@ -15,6 +15,7 @@ import android.os.Environment;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebChromeClient;
 import android.webkit.WebViewClient;
 
 import org.json.JSONArray;
@@ -38,6 +39,8 @@ public class MainActivity extends Activity {
 
   private WebView web;
   private long pendingDownloadId = -1;
+  private String pendingUpdateUrl = null;
+  private String pendingUpdateVersion = null;
   private BroadcastReceiver downloadReceiver;
 
   private static final String PREFS = "NODEJS_MOBILE_PREFS";
@@ -57,6 +60,7 @@ public class MainActivity extends Activity {
     s.setLoadWithOverviewMode(true);
     s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
     web.setWebViewClient(new WebViewClient());
+    web.setWebChromeClient(new WebChromeClient());
     web.addJavascriptInterface(new WebBridge(), "FlockNative");
     setContentView(web);
 
@@ -112,6 +116,50 @@ public class MainActivity extends Activity {
     public void checkForUpdates() {
       new Thread(MainActivity.this::checkForUpdate).start();
     }
+
+    @JavascriptInterface
+    public String getPendingUpdate() {
+      if (pendingUpdateUrl == null) return "";
+      try {
+        JSONObject o = new JSONObject();
+        o.put("url", pendingUpdateUrl);
+        o.put("version", pendingUpdateVersion == null ? "" : pendingUpdateVersion);
+        return o.toString();
+      } catch (Exception e) { return ""; }
+    }
+
+    @JavascriptInterface
+    public void startUpdate(String url) {
+      if (url == null || url.isEmpty()) url = pendingUpdateUrl;
+      if (url == null || url.isEmpty()) return;
+      final String fUrl = url;
+      final String fUpdated = pendingUpdateVersion == null ? "" : pendingUpdateVersion;
+      runOnUiThread(() -> startDownload(fUrl, fUpdated));
+    }
+
+    @JavascriptInterface
+    public int getUpdateProgress() {
+      if (pendingDownloadId == -1) return -1;
+      try {
+        DownloadManager dm = (DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE);
+        DownloadManager.Query q = new DownloadManager.Query().setFilterById(pendingDownloadId);
+        android.database.Cursor cur = dm.query(q);
+        int pct = -1;
+        if (cur != null && cur.moveToFirst()) {
+          int status = cur.getInt(cur.getColumnIndex(DownloadManager.COLUMN_STATUS));
+          if (status == DownloadManager.STATUS_SUCCESSFUL) pct = 100;
+          else if (status == DownloadManager.STATUS_FAILED) pct = -2;
+          else {
+            long total = cur.getLong(cur.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES));
+            long sofar = cur.getLong(cur.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR));
+            if (total > 0) pct = (int) (sofar * 100 / total);
+            else pct = 0;
+          }
+        }
+        if (cur != null) cur.close();
+        return pct;
+      } catch (Exception e) { return -1; }
+    }
   }
 
   private void checkForUpdate() {
@@ -144,9 +192,15 @@ public class MainActivity extends Activity {
       SharedPreferences prefs = getSharedPreferences(PREFS, Context.MODE_PRIVATE);
       String installed = prefs.getString(KEY_RELEASE_UPDATED, "");
       if (!updated.isEmpty() && !updated.equals(installed)) {
+        pendingUpdateUrl = url;
+        pendingUpdateVersion = updated;
         final String fUrl = url;
         final String fUpdated = updated;
-        runOnUiThread(() -> showUpdateDialog(fUrl, fUpdated));
+        runOnUiThread(() -> {
+          try {
+            web.evaluateJavascript("window.dispatchEvent(new CustomEvent('flock-update', {detail:{url:" + JSONObject.quote(fUrl) + ",version:" + JSONObject.quote(fUpdated) + "}}))", null);
+          } catch (Exception ignored) {}
+        });
       }
     } catch (Exception e) {
       e.printStackTrace();

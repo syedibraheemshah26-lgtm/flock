@@ -28,6 +28,9 @@ export function App() {
   const [toasts, setToasts] = useState<{ id: string; text: string; level: 'info' | 'warn' | 'error' }[]>([]);
   const [sideOpen, setSideOpen] = useState(false);
   const [wsUp, setWsUp] = useState(true);
+  const [updateInfo, setUpdateInfo] = useState<{ url: string; version: string } | null>(null);
+  const [updBusy, setUpdBusy] = useState(false);
+  const [updProgress, setUpdProgress] = useState<number | null>(null);
   const [projectId, setProjectId] = useState('');
   const refreshTimer = useRef<number | null>(null);
   const started = useRef(false);
@@ -95,6 +98,47 @@ export function App() {
     }, 2000);
     return () => window.clearInterval(timer);
   }, [wsUp]);
+
+  // Phone in-app update: pick up a pending update from the native side and show a styled popup.
+  useEffect(() => {
+    const native = (window as unknown as { FlockNative?: { getPendingUpdate: () => string; checkForUpdates: () => void } }).FlockNative;
+    if (!native) return;
+    const readPending = () => {
+      try {
+        const s = native.getPendingUpdate();
+        if (s) {
+          const o = JSON.parse(s);
+          if (o && o.url) setUpdateInfo({ url: o.url, version: o.version || '' });
+        }
+      } catch { /* ignore */ }
+    };
+    readPending();
+    const onEvt = (e: Event) => {
+      const d = (e as CustomEvent).detail;
+      if (d && d.url) setUpdateInfo({ url: d.url, version: d.version || '' });
+    };
+    window.addEventListener('flock-update', onEvt);
+    const timer = window.setInterval(readPending, 1000);
+    const stop = window.setTimeout(() => window.clearInterval(timer), 20000);
+    // Ask the native side to check once more, in case the launch check has not finished.
+    try { native.checkForUpdates(); } catch { /* ignore */ }
+    return () => { window.removeEventListener('flock-update', onEvt); window.clearInterval(timer); window.clearTimeout(stop); };
+  }, []);
+
+  // Poll download progress while an update is running.
+  useEffect(() => {
+    if (!updBusy || !updateInfo) return;
+    const native = (window as unknown as { FlockNative?: { getUpdateProgress: () => number } }).FlockNative;
+    if (!native) return;
+    const timer = window.setInterval(() => {
+      try {
+        const p = native.getUpdateProgress();
+        setUpdProgress(p);
+        if (p >= 100) setUpdBusy(false);
+      } catch { /* ignore */ }
+    }, 800);
+    return () => window.clearInterval(timer);
+  }, [updBusy, updateInfo]);
 
   // First view: the main canvas of the first project.
   useEffect(() => {
@@ -292,6 +336,35 @@ export function App() {
           <div key={t.id} className={`toast ${t.level === 'warn' ? 'warn' : t.level === 'error' ? 'error' : ''}`}>{t.text}</div>
         ))}
       </div>
+
+      {updateInfo ? (
+        <div className="modal-back">
+          <div className="modal" style={{ maxWidth: 420 }}>
+            <div className="modal-head"><h3>Update available</h3></div>
+            <div className="modal-body">
+              <div className="hint">A new version of Flock is ready. Update now? The app restarts after install.</div>
+              {updBusy ? (
+                <div style={{ marginTop: 10 }}>
+                  <div style={{ height: 8, background: 'var(--line)', borderRadius: 4, overflow: 'hidden' }}>
+                    <div style={{ height: '100%', width: `${updProgress !== null && updProgress >= 0 ? updProgress : 0}%`, background: 'var(--accent)', transition: 'width .3s' }} />
+                  </div>
+                  <div className="hint" style={{ marginTop: 6 }}>
+                    {updProgress !== null && updProgress >= 0 ? `${updProgress}%` : 'Downloading…'}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+            <div className="modal-foot">
+              <button className="btn ghost" disabled={updBusy} onClick={() => setUpdateInfo(null)}>Later</button>
+              <button className="btn primary" disabled={updBusy} onClick={() => {
+                const native = (window as unknown as { FlockNative?: { startUpdate: (u: string) => void } }).FlockNative;
+                if (native) { setUpdBusy(true); setUpdProgress(0); native.startUpdate(updateInfo.url); }
+                else window.open('https://github.com/syedibraheemshah26-lgtm/flock/releases', '_blank');
+              }}>Update now</button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </UiCtx.Provider>
   );
 }
