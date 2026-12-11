@@ -12,13 +12,20 @@ if [ ! -f "$ENGINES/package.json" ]; then
   printf '{\n  "name": "flock-engines",\n  "private": true,\n  "version": "0.0.0"\n}\n' > "$ENGINES/package.json"
 fi
 
-# Node (needs a recent Node for Claude Code; older Node still works for the app).
+# Node + npm. (Termux Node 26 has no corepack, so this script uses npm only.)
 if ! command -v node >/dev/null 2>&1; then
   echo "Installing Node.js in Termux..."
   pkg update -y && pkg install -y nodejs
 fi
-corepack prepare pnpm@latest --activate >/dev/null 2>&1 || true
-command -v pnpm >/dev/null 2>&1 || { echo "pnpm not found. Run: corepack enable"; exit 1; }
+
+# The 'flock' shortcut: later you just type flock and it starts (same script).
+if [ ! -f "$PREFIX/bin/flock" ]; then
+  cat > "$PREFIX/bin/flock" <<'EOF'
+#!/data/data/com.termux/files/usr/bin/sh
+exec sh "$HOME/termux-flock.sh"
+EOF
+  chmod +x "$PREFIX/bin/flock"
+fi
 
 # App code: reuse a clone if it is there, else clone it.
 if [ ! -f "$APP/package.json" ]; then
@@ -29,11 +36,11 @@ fi
 cd "$APP"
 if [ ! -d node_modules ]; then
   echo "Installing app packages (one time)..."
-  pnpm install --ignore-scripts
+  npm install
 fi
 echo "Building the app..."
-pnpm run build
-pnpm run build:desktop
+npm run build
+npm run build:desktop
 
 # Engines: install once, into the shared folder. Later starts skip this.
 if [ ! -x "$ENGINES/node_modules/.bin/claude" ] && ! command -v claude >/dev/null 2>&1; then
