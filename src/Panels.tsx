@@ -71,107 +71,103 @@ function EnginesTab() {
     setMessage(`Added ${account.label}. Press Sign in on that account.`);
   };
 
+  const runInstall = async (e: { id: string; label: string }) => {
+    setConfirmInstall(null);
+    setInstalling(e.id);
+    setMessage(`Installing ${e.label}... This can take a minute. Keep the app open.`);
+    const lines: string[] = [];
+    try {
+      const headers: Record<string, string> = {};
+      try { const dt = localStorage.getItem('flock_device_token'); if (dt) headers['x-flock-device-token'] = dt; } catch { /* ignore */ }
+      const res = await fetch(`/api/engines/${e.id}/install`, { method: 'POST', headers });
+      if (!res.body) throw new Error(`HTTP ${res.status}`);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      const handleLine = (line: string) => {
+        if (!line.trim()) return;
+        if (line.startsWith('__RESULT__')) {
+          try {
+            const r = JSON.parse(line.slice('__RESULT__'.length));
+            setMessage(r.text || '');
+            if (r.ok) ui.refresh();
+          } catch { /* ignore */ }
+        } else {
+          lines.push(line);
+          setMessage(lines.slice(-12).join('\n'));
+        }
+      };
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let i: number;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i);
+          buf = buf.slice(i + 1);
+          handleLine(line);
+        }
+      }
+      if (buf.trim()) handleLine(buf);
+    } catch (err) {
+      setMessage(`Install did not finish: ${String(err)}. The app is still open. Try again, or install on the desktop app.`);
+    } finally {
+      setInstalling('');
+    }
+  };
+
+  const iconFor = (id: string) => {
+    if (id === 'codex') return <path d="M8 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M12 8v8M9 11l3-3 3 3" />;
+    if (id === 'opencode') return <path d="M4 17l6-6-6-6M12 19h8" />;
+    if (id === 'deepseek') return <path d="M12 3a9 9 0 1 0 9 9M12 3v4M12 3l4 3M21 12l-4 1" />;
+    return <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3ZM5 15l.9 2.6L8.5 18.5l-2.6.9L5 22l-.9-2.6L1.5 18.5l2.6-.9L5 15Z" />;
+  };
+
   return (
     <>
-      <div className="hint">
-        Flock can drive more than one agent. Each engine keeps its own accounts, so free daily
-        limits stack: when one account is done, the next ready account of that engine carries on.
+      <div className="hint panel-intro">
+        Pick an agent program, install it once, then add an account and sign in.
+        When one account runs out of its limit, the next ready one carries on.
       </div>
+      {message ? <pre className="install-log">{message}</pre> : null}
       {state.engines.map((e) => {
         const mine = state.accounts.filter((a) => (a.engine || 'claude') === e.id);
         const ready = mine.filter((a) => a.state === 'ready').length;
+        const busy = installing === e.id;
         return (
-          <div className="panel-card" key={e.id}>
-            <div className="engine-row-head">
-              <b>{e.label}</b>
-              <span className={`badge ${e.found ? 'ok' : 'warn'}`}>{e.found ? e.version || 'found' : 'not installed'}</span>
-              <span className="badge">{ready}/{mine.length} ready</span>
-              <div className="grow" />
-              <button className="btn tiny" onClick={() => void addAccount(e.id)}>Add account</button>
+          <div className="panel-card engine-card" key={e.id}>
+            <div className="engine-head">
+              <span className="engine-icon">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{iconFor(e.id)}</svg>
+              </span>
+              <div className="engine-meta">
+                <b>{e.label}</b>
+                <span className="hint">{e.free}</span>
+              </div>
+              <span className={`badge ${e.found ? 'ok' : 'warn'}`}>{e.found ? (e.version || 'installed') : 'not installed'}</span>
             </div>
-            <div className="hint">{e.free}</div>
-            {e.found ? null : (
-              <div className="hint">
-                Install it once: <code>{e.install}</code>
-                {e.note ? <div className="hint">{e.note}</div> : null}
-                <div className="row" style={{ paddingTop: 6 }}>
-                  <button
-                    className="btn tiny primary"
-                    disabled={installing === e.id}
-                    onClick={() => setConfirmInstall(e.id)}
-                  >
-                    {installing === e.id ? 'Installing…' : `Install ${e.label}`}
-                  </button>
-                  {confirmInstall === e.id ? (
-                    <div className="install-confirm" role="dialog" aria-label={`Install ${e.label}`}>
-                      <div className="install-confirm-head">
-                        <span className="install-confirm-mark">
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/></svg>
-                        </span>
-                        <b>Install {e.label}?</b>
-                      </div>
-                      <div className="hint">
-                        This downloads the agent into this app. It may take a minute.
-                        It also sets up the tools this engine needs, plus Graphify (the project map) where Python is available.
-                      </div>
-                      <div className="install-confirm-actions">
-                        <button className="btn ghost" onClick={() => setConfirmInstall(null)}>Cancel</button>
-                        <button className="btn primary" disabled={installing === e.id} onClick={async () => {
-                          setConfirmInstall(null);
-                          setInstalling(e.id);
-                          setMessage(`Installing ${e.label}… This can take a minute. Keep the app open.`);
-                          const lines: string[] = [];
-                          try {
-                            const headers: Record<string, string> = {};
-                            try { const dt = localStorage.getItem('flock_device_token'); if (dt) headers['x-flock-device-token'] = dt; } catch { /* ignore */ }
-                            const res = await fetch(`/api/engines/${e.id}/install`, { method: 'POST', headers });
-                            if (!res.body) throw new Error(`HTTP ${res.status}`);
-                            const reader = res.body.getReader();
-                            const dec = new TextDecoder();
-                            let buf = '';
-                            const handleLine = (line: string) => {
-                              if (!line.trim()) return;
-                              if (line.startsWith('__RESULT__')) {
-                                try {
-                                  const r = JSON.parse(line.slice('__RESULT__'.length));
-                                  setMessage(r.text || '');
-                                  if (r.ok) ui.refresh();
-                                } catch { /* ignore */ }
-                              } else {
-                                lines.push(line);
-                                setMessage(lines.slice(-12).join('\n'));
-                              }
-                            };
-                            while (true) {
-                              const { done, value } = await reader.read();
-                              if (done) break;
-                              buf += dec.decode(value, { stream: true });
-                              let i: number;
-                              while ((i = buf.indexOf('\n')) >= 0) {
-                                const line = buf.slice(0, i);
-                                buf = buf.slice(i + 1);
-                                handleLine(line);
-                              }
-                            }
-                            if (buf.trim()) handleLine(buf);
-                          } catch (err) {
-                            setMessage(`Install did not finish: ${String(err)}. The app is still open — try again, or install on the desktop app.`);
-                          } finally {
-                            setInstalling('');
-                          }
-                        }}>{installing === e.id ? 'Installing…' : 'Install now'}</button>
-                      </div>
-                    </div>
-                  ) : null}
-                                    <span className="hint">Adds it to this app's folder, so no server setup is needed.</span>
+
+            <div className="hint">{ready}/{mine.length} accounts ready</div>
+
+            {confirmInstall === e.id ? (
+              <div className="install-confirm" role="dialog" aria-label={`Install ${e.label}`}>
+                <b>Install {e.label}?</b>
+                <div className="hint">This downloads the agent into this app. It may take a minute. Keep the app open.</div>
+                <div className="install-confirm-actions">
+                  <button className="btn ghost" onClick={() => setConfirmInstall(null)}>Cancel</button>
+                  <button className="btn primary" disabled={busy} onClick={() => void runInstall(e)}>{busy ? 'Installing...' : 'Install now'}</button>
                 </div>
               </div>
-            )}
-            <div className="hint">Sign in by hand: <code>{e.login}</code></div>
+            ) : busy ? (
+              <div className="install-running">Installing {e.label}... Keep the app open. Progress is below.</div>
+            ) : !e.found ? (
+              <button className="btn primary engine-install-btn" onClick={() => setConfirmInstall(e.id)}>Install {e.label}</button>
+            ) : null}
+
             {mine.map((a) => (
-              <div className="row" key={a.id} style={{ paddingTop: 6 }}>
+              <div className="row acct-row" key={a.id}>
                 <span className={`dot state-${a.state}`} />
-                <span>{a.label}</span>
+                <span className="acct-name">{a.label}</span>
                 <span className={`badge ${a.state === 'ready' ? 'ok' : a.state === 'cooling' ? 'warn' : 'err'}`}>{a.state}</span>
                 <div className="grow" />
                 <button className="btn tiny" onClick={async () => {
@@ -185,10 +181,18 @@ function EnginesTab() {
                 }}>Test</button>
               </div>
             ))}
+
+            <button className="btn tiny engine-add" onClick={() => void addAccount(e.id)}>+ Add account</button>
+
+            <details className="engine-more">
+              <summary>Advanced</summary>
+              <div className="hint">Install by hand: <code>{e.install}</code></div>
+              {e.note ? <div className="hint">{e.note}</div> : null}
+              <div className="hint">Sign in by hand: <code>{e.login}</code></div>
+            </details>
           </div>
         );
       })}
-      {message ? <pre className="install-log">{message}</pre> : null}
     </>
   );
 }

@@ -97,7 +97,7 @@ jobs:
       - name: Stamp version code
         run: |
           sed -i "s/versionCode 1/versionCode ${GITHUB_RUN_NUMBER}/" android-app/app/build.gradle
-          sed -i "s/versionName '0.1.0'/versionName '0.4.0'/" android-app/app/build.gradle
+          sed -i "s/versionName '0.1.0'/versionName '0.5.0'/" android-app/app/build.gradle
 
       - name: Build the APK
         working-directory: android-app

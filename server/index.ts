@@ -507,8 +507,36 @@ app.post('/api/engines/:id/install', async (req, res) => {
     if (!fs.existsSync(pkgPath)) {
       try { fs.writeFileSync(pkgPath, JSON.stringify({ name: 'flock', version: '0.0.0', private: true }, null, 2)); } catch { /* ignore */ }
     }
-    const args = ['install', '--save', '--no-audit', '--no-fund', '--loglevel', 'http', ...def.packages];
     const phone = isPhoneRuntime();
+    // On a phone, Claude/Codex/OpenCode are ~300 MB native binaries that can
+    // never run there (no child_process). Downloading them freezes or kills
+    // the embedded server on low-end phones. Install the light wrapper only:
+    // --omit=optional skips the platform binary packages entirely (the
+    // --cpu/--os flags do NOT filter optional deps), and --ignore-scripts
+    // skips their postinstall. The engine still shows as installed and syncs
+    // to the desktop, which installs the real thing there.
+    const lightPhoneInstall = phone && (id === 'claude' || id === 'codex' || id === 'opencode');
+    if (lightPhoneInstall) {
+      // Remove any big platform binary an older build already downloaded.
+      const platformDirs: string[] = [
+        path.join(dir, 'node_modules', '@anthropic-ai', 'claude-code-linux-arm64'),
+        path.join(dir, 'node_modules', '@anthropic-ai', 'claude-code-linux-x64'),
+        path.join(dir, 'node_modules', '@openai', 'codex-linux-arm64'),
+        path.join(dir, 'node_modules', '@openai', 'codex-linux-x64'),
+      ];
+      try {
+        const ocDir = path.join(dir, 'node_modules');
+        for (const name of fs.readdirSync(ocDir)) {
+          if (/^opencode-(linux|darwin|win32)/.test(name)) platformDirs.push(path.join(ocDir, name));
+        }
+      } catch { /* ignore */ }
+      for (const p of platformDirs) {
+        try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* ignore */ }
+      }
+    }
+    const args = ['install', '--save', '--no-audit', '--no-fund', '--loglevel', 'http',
+      ...(lightPhoneInstall ? ['--ignore-scripts', '--omit=optional'] : []),
+      ...def.packages];
 
     // Optional extras (Graphify). On a phone there is no Python and no
     // child_process, so we never spawn pip there.
@@ -548,6 +576,14 @@ app.post('/api/engines/:id/install', async (req, res) => {
       return `${def.label} is installed. Graphify was not set up (optional).`;
     };
 
+    const okText = async (): Promise<void> => {
+      send('--- Engine installed. Setting up extras ---');
+      const extrasText = await setupExtras();
+      finish(0, extrasText + (lightPhoneInstall
+        ? ' Note: this phone cannot run the big agent program, so Flock saved a light copy. Install it on the desktop app to run it.'
+        : ' Note: engines run from the desktop app; on a phone the install is kept for sync.'));
+    };
+
     if (!phone && hasNpmBinary()) {
       const child = safeSpawn('npm', args, { cwd: dir, env: process.env });
       if (!child) { finish(1, 'npm could not start on this device.'); return; }
@@ -570,9 +606,7 @@ app.post('/api/engines/:id/install', async (req, res) => {
           finish(c, `The install stopped with code ${c}. Last lines:\n${tail}`);
           return;
         }
-        send('--- Engine installed. Setting up extras ---');
-        const extrasText = await setupExtras();
-        finish(0, extrasText + ' Note: engines run from the desktop app; on a phone the install is kept for sync.');
+        await okText();
       });
     } else {
       const cliPath = findNpmCli();
@@ -588,9 +622,7 @@ app.post('/api/engines/:id/install', async (req, res) => {
         finish(c, `The install stopped with code ${c}.${result.error ? ' ' + result.error : ''}`);
         return;
       }
-      send('--- Engine installed. Setting up extras ---');
-      const extrasText = await setupExtras();
-      finish(0, extrasText + ' Note: engines run from the desktop app; on a phone the install is kept for sync.');
+      await okText();
     }
   } catch (err) {
     send(String(err));
