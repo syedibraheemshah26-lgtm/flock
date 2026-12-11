@@ -26,7 +26,11 @@ const HOST = process.env.HOST || '0.0.0.0';
 const REMOTE_ONLY = process.env.FLOCK_REMOTE === '1';
 
 // One package install at a time, so two clicks cannot fight over node_modules.
+// A run that never calls finish() (a dropped phone connection, a stuck npm)
+// must not block installs for good, so an old run is treated as stale.
 let installRunning = false;
+let installStartedAt = 0;
+const INSTALL_STALE_MS = 15 * 60 * 1000;
 
 const vault = new Vault();
 vault.load();
@@ -495,10 +499,15 @@ app.post('/api/engines/:id/install', async (req, res) => {
   const id = String(req.params.id) as CliEngineId;
   const def = ENGINES[id];
   if (!def) return res.status(404).json({ ok: false, text: 'Unknown engine.' });
-  if (installRunning) return res.status(409).json({ ok: false, text: 'Another install is still running.' });
+  if (installRunning && Date.now() - installStartedAt < INSTALL_STALE_MS) {
+    const mins = Math.max(1, Math.round((INSTALL_STALE_MS - (Date.now() - installStartedAt)) / 60000));
+    return res.status(409).json({ ok: false, text: `Another install is still running. Wait about ${mins} minute${mins === 1 ? '' : 's'}, or close Flock and type flock again.` });
+  }
+  // No live run: take over. With no run this is a no-op.
   if (!def.packages.length) return res.json({ ok: false, text: `No one-click install for ${def.label}. Run this by hand: ${def.install}` });
 
   installRunning = true;
+  installStartedAt = Date.now();
   const dir = installDir();
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');
@@ -508,6 +517,7 @@ app.post('/api/engines/:id/install', async (req, res) => {
     if (finished) return;
     finished = true;
     installRunning = false;
+    installStartedAt = 0;
     try { detectEngines(true); } catch { /* ignore */ }
     try { emit({ type: 'state' }); } catch { /* ignore */ }
     try { res.write('__RESULT__' + JSON.stringify({ ok: code === 0, text }) + '\n'); } catch { /* ignore */ }

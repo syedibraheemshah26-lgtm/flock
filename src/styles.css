@@ -583,7 +583,9 @@ html[data-ui='mint-light'] .badge.ok, html[data-ui='daylight'] .badge.ok { color
   max-height: 160px; margin: 0; padding: 9px 10px;
   border-radius: var(--r-sm); background: var(--bg);
   color: var(--muted); font-size: 11px; line-height: 1.5;
-  white-space: pre-wrap; overflow: auto; overflow-wrap: anywhere;
+  min-height: 48px;
+  white-space: pre-wrap; overflow: auto;
+  overflow-wrap: anywhere; word-break: break-word;
 }
 
 .progress-row { display: flex; flex-direction: column; gap: 6px; }
@@ -1119,7 +1121,7 @@ html[data-ui='mint-light'] .badge.ok, html[data-ui='daylight'] .badge.ok { color
 
   /* The install log must be easy to read on a phone. */
   .install-log {
-    max-height: 40dvh; padding: 12px;
+    min-height: 84px; max-height: 40dvh; padding: 12px;
     font-size: 12.5px; line-height: 1.6;
   }
   .progress { height: 10px; }

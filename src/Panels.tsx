@@ -110,6 +110,18 @@ function EnginesTab({ onGoModels }: { onGoModels: () => void }) {
       const headers: Record<string, string> = {};
       try { const dt = localStorage.getItem('flock_device_token'); if (dt) headers['x-flock-device-token'] = dt; } catch { /* ignore */ }
       const res = await fetch(`/api/engines/${e.id}/install`, { method: 'POST', headers });
+      if (!res.ok) {
+        // The server sends a short JSON reason here, for example "Another
+        // install is still running". Show that as a normal sentence, not JSON.
+        let reason = `the server answered ${res.status}`;
+        try {
+          const body = await res.json() as { text?: string; error?: string };
+          if (body?.text) reason = body.text;
+          else if (body?.error) reason = body.error;
+        } catch { /* not JSON */ }
+        setMessage(`Install did not start: ${reason}\n\nClose Flock and type flock again if it stays blocked.`);
+        return;
+      }
       if (!res.body) throw new Error(`HTTP ${res.status}`);
       const reader = res.body.getReader();
       const dec = new TextDecoder();
@@ -122,6 +134,12 @@ function EnginesTab({ onGoModels }: { onGoModels: () => void }) {
             setMessage(r.text || '');
             if (r.ok) ui.refresh();
           } catch { /* ignore */ }
+        } else if (line.trim().startsWith('{')) {
+          // Never show a JSON reply as a log line.
+          try {
+            const r = JSON.parse(line) as { text?: string };
+            if (r.text) setMessage(r.text);
+          } catch { /* real log line that starts with { */ lines.push(line); setMessage(lines.slice(-12).join('\n')); }
         } else {
           lines.push(line);
           setMessage(lines.slice(-12).join('\n'));
