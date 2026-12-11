@@ -1310,3 +1310,73 @@ code { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   .progress-fill.indeterminate { animation: none; width: 60% !important; margin-left: 20%; }
 }
+
+/* --- clean layout pass: solid panels, tidy engine cards, home card rows --- */
+/* The panel must be opaque. A see-through panel let the page behind it show
+   through the text on phones, because the blur is turned off there. */
+.modal { background: color-mix(in srgb, var(--panel) 98%, transparent); }
+.modal-head {
+  position: sticky; top: 0; z-index: 3;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line-soft);
+}
+.modal-head h3 { font-size: 15.5px; letter-spacing: -0.01em; }
+.modal-body { gap: 10px; }
+
+/* Home: icon and title on one row, description under it, action at the end. */
+.home-card { min-height: 0; gap: 9px; }
+@media (min-width: 821px) { .home-card { min-height: 188px; } }
+.home-card-top {
+  display: flex; align-items: center; gap: 11px; min-height: 42px;
+  width: 100%; color: var(--text) !important; font-size: 16px !important;
+}
+.home-card-top .home-icon { flex: 0 0 auto; margin: 0; }
+.home-card-top b { font-size: 16px; line-height: 1.25; }
+.home-card-text { margin-top: 1px; }
+.home-top .home-ready { flex: 0 0 auto; margin-top: 4px; font-size: 11px; padding: 3px 9px; }
+
+/* Engine card: one clear tree. Title and state, then the plain description,
+   then the status line, then one wide action. No text squeezed into a badge. */
+.engine-head { align-items: flex-start; gap: 11px; }
+.engine-icon { width: 38px; height: 38px; flex: 0 0 38px; border-radius: 11px; }
+.engine-meta { gap: 4px; }
+.engine-title { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.engine-title b { font-size: 14.5px; letter-spacing: -0.01em; }
+.engine-desc { font-size: 12px; line-height: 1.5; color: var(--muted); }
+.badge.quiet { background: transparent; border-color: var(--line); font-variant-numeric: tabular-nums; }
+.engine-issue {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 10px 12px; border-radius: 12px; font-size: 12px; line-height: 1.5;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, var(--line));
+  background: color-mix(in srgb, var(--danger) 9%, transparent);
+}
+.engine-issue b { color: var(--danger); font-size: 12.5px; }
+.engine-issue code {
+  display: block; padding: 6px 8px; border-radius: 8px;
+  background: var(--bg); color: var(--text); font-size: 11.5px;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.engine-issue span { color: var(--muted); }
+.engine-status { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+.engine-status .dot { width: 7px; height: 7px; border-radius: 50%; flex: 0 0 7px; }
+.engine-install-btn { width: 100%; min-height: 42px; font-weight: 600; }
+
+/* Phone: full-width tabs, bigger touches, tighter cards. */
+@media (max-width: 640px) {
+  .modal, .modal-head { background: var(--panel); }
+  .seg-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
+  .seg { justify-content: center; gap: 4px; padding: 0 6px; min-height: 40px; font-size: 11.5px; white-space: nowrap; }
+  .seg .badge { display: none; }
+  .panel-intro { text-align: left; font-size: 12px; }
+  .engine-card { padding: 13px; gap: 11px; }
+  .engine-install-btn { min-height: 46px; font-size: 13.5px; }
+  .engine-title b { font-size: 15px; }
+}
+@media (max-width: 640px) {
+  .home-top { gap: 8px; }
+  .home-top h1 { font-size: 24px; margin-bottom: 6px; }
+  .home-top p { font-size: 13px; }
+  .home-card { padding: 15px; gap: 8px; }
+  .home-card-top { gap: 10px; }
+  .home-card-top b { font-size: 15.5px; }
+}

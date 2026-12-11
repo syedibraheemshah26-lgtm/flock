@@ -21,6 +21,8 @@ export interface EngineInfo {
   command: string;
   found: boolean;
   version: string;
+  /** Why the program does not start, when it is installed but broken. */
+  issue?: string;
   /** What you get for free, in one line. */
   free: string;
   install: string;

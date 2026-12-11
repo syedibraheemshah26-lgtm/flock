@@ -173,34 +173,53 @@ function EnginesTab() {
         const ready = mine.filter((a) => a.state === 'ready').length;
         const busy = installing === e.id;
         return (
-          <div className="panel-card engine-card" key={e.id}>
+          <div className={`panel-card engine-card${e.found ? '' : ' is-missing'}`} key={e.id}>
             <div className="engine-head">
               <span className="engine-icon">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">{iconFor(e.id)}</svg>
               </span>
               <div className="engine-meta">
-                <b>{e.label}</b>
-                <span className="hint">{e.free}</span>
+                <span className="engine-title">
+                  <b>{e.label}</b>
+                  <span className={`badge ${e.found ? 'ok' : 'warn'}`}>{e.found ? 'installed' : 'not installed'}</span>
+                  {e.version && e.version !== 'installed' ? <span className="badge quiet">{e.version}</span> : null}
+                </span>
+                <span className="engine-desc">{e.free}</span>
               </div>
-              <span className={`badge ${e.found ? 'ok' : 'warn'}`}>{e.found ? (e.version || 'installed') : 'not installed'}</span>
             </div>
 
-            <div className="hint">{ready}/{mine.length} accounts ready</div>
+            {e.issue ? (
+              <div className="engine-issue">
+                <b>It is installed, but it does not start.</b>
+                <code>{e.issue}</code>
+                <span>Press Reinstall below to download it again.</span>
+              </div>
+            ) : null}
+
+            <div className="engine-status">
+              <span className={`dot state-${ready ? 'ready' : 'paused'}`} />
+              <span>{ready} of {mine.length} account{mine.length === 1 ? '' : 's'} ready</span>
+            </div>
 
             {confirmInstall === e.id ? (
               <div className="install-confirm" role="dialog" aria-label={`Install ${e.label}`}>
-                <b>Install {e.label}?</b>
+                <b>{e.found ? `Reinstall ${e.label}?` : `Install ${e.label}?`}</b>
                 <div className="hint">This downloads the agent into this app. It may take a minute. Keep the app open.</div>
                 <div className="install-confirm-actions">
-                  <button className="btn ghost" onClick={() => setConfirmInstall(null)}>Cancel</button>
-                  <button className="btn primary" disabled={busy} onClick={() => void runInstall(e)}>{busy ? 'Installing...' : 'Install now'}</button>
+                  <button className="btn" onClick={() => setConfirmInstall(null)}>Cancel</button>
+                  <button className="btn primary" disabled={busy} onClick={() => void runInstall(e)}>{busy ? 'Installing…' : (e.found ? 'Reinstall now' : 'Install now')}</button>
                 </div>
               </div>
             ) : busy ? (
-              <div className="install-running">Installing {e.label}... Keep the app open. Progress is below.</div>
-            ) : !e.found ? (
-              <button className="btn primary engine-install-btn" onClick={() => setConfirmInstall(e.id)}>Install {e.label}</button>
-            ) : null}
+              <div className="install-running">Installing {e.label}… Keep the app open.</div>
+            ) : (
+              <button
+                className={`btn engine-install-btn ${e.found ? '' : 'primary'}`}
+                onClick={() => setConfirmInstall(e.id)}
+              >
+                {e.found ? `Reinstall ${e.label}` : `Install ${e.label}`}
+              </button>
+            )}
 
             {mine.map((a) => (
               <div className="row acct-row" key={a.id}>
@@ -220,7 +239,9 @@ function EnginesTab() {
               </div>
             ))}
 
-            <button className="btn tiny engine-add" onClick={() => void addAccount(e.id)}>+ Add account</button>
+            {e.found ? (
+              <button className="btn tiny engine-add" onClick={() => void addAccount(e.id)}>+ Add account</button>
+            ) : null}
 
             <details className="engine-more">
               <summary>Advanced</summary>

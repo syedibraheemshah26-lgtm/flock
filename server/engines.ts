@@ -304,21 +304,36 @@ export function engine(id: CliEngineId): CliEngine {
   return ENGINES[id] || ENGINES.claude;
 }
 
-function versionOf(bin: string): string {
+/**
+ * Ask a CLI for its version. A failed start prints a message on stderr (for
+ * example "Error: claude native binary not installed"); that message is kept
+ * apart as `issue` and is never shown as a version. A broken program still
+ * counts as installed, so the app can offer a reinstall instead of hiding the
+ * button.
+ */
+function versionOf(bin: string): { version: string; issue: string } {
   // On a phone there is no child_process: spawning here is what made the app
   // die. Read the version from the installed package instead.
-  if (isPhoneRuntime()) return '';
+  if (isPhoneRuntime()) return { version: '', issue: '' };
   try {
-    const out = safeSpawnSync(bin, ['--version'], { timeout: 4000, encoding: 'utf8' });
-    if (out.error) return '';
-    const first = String(out.stdout || out.stderr || '').trim().split('\n')[0] || '';
+    const out = safeSpawnSync(bin, ['--version'], { timeout: 6000, encoding: 'utf8' });
+    if (out.error) return { version: '', issue: '' };
+    const stdout = String(out.stdout || '').trim();
+    const stderr = String(out.stderr || '').trim();
+    const firstOut = stdout.split('\n')[0].trim();
+    const firstErr = stderr.split('\n')[0].trim();
     // A real --version line is short text ("2.1.341 (Claude Code)"). Some CLIs
     // print a whole JSON event instead; never show that in the UI badge.
-    if (first.startsWith('{') || first.startsWith('[')) return 'installed';
-    if (!first) return '';
-    return first.slice(0, 40);
+    if (out.status === 0 && firstOut) {
+      if (firstOut.startsWith('{') || firstOut.startsWith('[')) return { version: 'installed', issue: '' };
+      return { version: firstOut.slice(0, 40), issue: '' };
+    }
+    // Some CLIs answer on stderr with a good exit code.
+    if (out.status === 0 && /\d+\.\d+/.test(firstErr)) return { version: firstErr.slice(0, 40), issue: '' };
+    const issue = (firstErr || firstOut).replace(/^error:\s*/i, '').slice(0, 200);
+    return { version: '', issue };
   } catch {
-    return '';
+    return { version: '', issue: '' };
   }
 }
 
@@ -334,7 +349,9 @@ export function detectEngines(force = false): EngineInfo[] {
     // even when --version cannot run (phone) or answers nothing. This is
     // what makes a Termux install show up in the downloaded app later.
     const localVersion = localEngineVersion(id);
-    const version = phone ? localVersion : versionOf(bin) || localVersion;
+    const check = phone ? { version: '', issue: '', asked: false } : { ...versionOf(bin), asked: true };
+    const version = phone ? localVersion : check.version || localVersion;
+    const issue = check.asked && !check.version && localEngineBin(id) ? check.issue : '';
     const found = phone ? Boolean(localEngineBin(id) || localVersion) : Boolean(version || localEngineBin(id));
     return {
       id,
@@ -342,6 +359,7 @@ export function detectEngines(force = false): EngineInfo[] {
       command: bin,
       found,
       version,
+      issue,
       free: e.free,
       install: e.install,
       login: e.hint(path.join(HOME, 'accounts', '<account>', id)),
