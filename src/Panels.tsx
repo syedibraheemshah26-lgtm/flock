@@ -104,7 +104,7 @@ function EnginesTab() {
                   </button>
                   {confirmInstall === e.id ? (
                     <div className="panel-card" style={{ marginTop: 8, background: 'var(--accent-soft)' }}>
-                      <div className="hint">Install {e.label} into this app? This downloads packages and may take a minute. It also sets up the tools this engine needs.</div>
+                      <div className="hint">Install {e.label} into this app? This downloads packages and may take a minute. It also sets up the tools this engine needs, plus Graphify (the project map) where Python is available.</div>
                       <div className="row">
                         <button className="btn tiny primary" disabled={installing === e.id} onClick={async () => {
                           setConfirmInstall(null);

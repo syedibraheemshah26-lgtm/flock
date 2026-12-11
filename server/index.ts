@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import QRCode from 'qrcode';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Canvas, Chat, CliEngineId, ServerEvent } from '../shared/types';
 import { AccountStack, ACCOUNTS_DIR } from './accounts';
@@ -503,6 +503,43 @@ app.post('/api/engines/:id/install', async (req, res) => {
     res.end();
   };
 
+  // Set up the extra tools (Graphify) after the engine installs. This is
+  // optional: if Python or pip is missing, we skip it and still report success.
+  const setupExtras = async (): Promise<string> => {
+    if (!hasPython()) {
+      send('Python not found: skipping Graphify setup (optional).');
+      return `${def.label} is installed. Graphify skipped (no Python).`;
+    }
+    send('--- Setting up Graphify (project map) ---');
+    const pipBin = spawnSync('pip3', ['--version'], { timeout: 3000 }).error ? 'pip' : 'pip3';
+    const ok = await new Promise<boolean>((resolve) => {
+      let child: any;
+      try {
+        child = spawn(pipBin, ['install', '--quiet', 'graphifyy'], { cwd: dir, env: process.env });
+      } catch (e) {
+        send(`pip could not start: ${String(e)}`);
+        resolve(false);
+        return;
+      }
+      let out = '';
+      const keep = (chunk: Buffer) => {
+        const s = chunk.toString();
+        out = (out + s).slice(-2000);
+        s.split(/\r?\n/).forEach((l) => { if (l.trim()) send(l); });
+      };
+      try { child.stdout.on('data', keep); } catch { /* ignore */ }
+      try { child.stderr.on('data', keep); } catch { /* ignore */ }
+      child.on('error', (err: any) => { send(`pip could not start: ${String(err)}`); resolve(false); });
+      child.on('close', (code: number | null) => { resolve((code ?? 1) === 0); });
+    });
+    if (ok) {
+      send('Graphify is ready. You can build a project map from the Files panel.');
+      return `${def.label} and Graphify are installed.`;
+    }
+    send('Graphify install did not finish. You can install it by hand later: pip install graphifyy');
+    return `${def.label} is installed. Graphify was not set up (optional).`;
+  };
+
   if (hasNpmBinary()) {
     const child = spawn('npm', args, { cwd: dir, env: process.env });
     let out = '';
@@ -517,13 +554,16 @@ app.post('/api/engines/:id/install', async (req, res) => {
       send(`npm could not start: ${String(err)}`);
       finish(1, `npm could not start: ${String(err)}`);
     });
-    child.on('close', (code) => {
+    child.on('close', async (code) => {
       const c = code ?? 1;
-      const tail = out.trim().split('\n').slice(-4).join('\n');
-      const text = c === 0
-        ? `${def.label} is installed. Press Test on an account to be sure it runs.`
-        : `The install stopped with code ${c}. Last lines:\n${tail}`;
-      finish(c, text);
+      if (c !== 0) {
+        const tail = out.trim().split('\n').slice(-4).join('\n');
+        finish(c, `The install stopped with code ${c}. Last lines:\n${tail}`);
+        return;
+      }
+      send('--- Engine installed. Setting up extras ---');
+      const extrasText = await setupExtras();
+      finish(0, extrasText + ' Press Test on an account to be sure it runs.');
     });
   } else {
     const cliPath = findNpmCli();
@@ -535,10 +575,13 @@ app.post('/api/engines/:id/install', async (req, res) => {
     try {
       const result = await runNpmInProcess(cliPath, args, dir, send);
       const c = result.code;
-      const text = c === 0
-        ? `${def.label} is installed. Press Test on an account to be sure it runs.`
-        : `The install stopped with code ${c}.${result.error ? ' ' + result.error : ''}`;
-      finish(c, text);
+      if (c !== 0) {
+        finish(c, `The install stopped with code ${c}.${result.error ? ' ' + result.error : ''}`);
+        return;
+      }
+      send('--- Engine installed. Setting up extras ---');
+      const extrasText = await setupExtras();
+      finish(0, extrasText + ' Press Test on an account to be sure it runs.');
     } catch (err) {
       send(String(err));
       finish(1, `The install stopped: ${String(err)}`);
