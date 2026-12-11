@@ -11,7 +11,7 @@ import { hasGit, mergeBranch, worktreeAdd } from './git';
 import { Runner } from './runner';
 import { FLOCK_HOME, newId, now, providerHasKey, setProviderKey, Vault } from './vault';
 import { initStore, storeStats } from './store';
-import { detectEngines, ENGINES, installDir, findNpmCli, hasNpmBinary, runNpmInProcess } from './engines';
+import { detectEngines, ENGINES, installDir, isPhoneRuntime, findNpmCli, hasNpmBinary, runNpmInProcess } from './engines';
 import { buildGraph, graphSummary, hasGraph, hasPython } from './graphify';
 import { skillForStyle, studioPrompt } from './studio';
 import { renderConfig, startCloudRender } from './render';
@@ -486,93 +486,99 @@ app.post('/api/engines/:id/install', async (req, res) => {
 
   installRunning = true;
   const dir = installDir();
-  try { fs.mkdirSync(dir, { recursive: true }); } catch { /* ignore */ }
-  const pkgPath = path.join(dir, 'package.json');
-  if (!fs.existsSync(pkgPath)) {
-    try { fs.writeFileSync(pkgPath, JSON.stringify({ name: 'flock', version: '0.0.0', private: true }, null, 2)); } catch { /* ignore */ }
-  }
-  const args = ['install', '--save', '--no-audit', '--no-fund', ...def.packages];
   res.setHeader('Content-Type', 'text/plain; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');
   const send = (line: string) => { try { res.write(line + '\n'); } catch { /* ignore */ } };
+  let finished = false;
   const finish = (code: number, text: string) => {
+    if (finished) return;
+    finished = true;
     installRunning = false;
-    detectEngines(true);
-    emit({ type: 'state' });
+    try { detectEngines(true); } catch { /* ignore */ }
+    try { emit({ type: 'state' }); } catch { /* ignore */ }
     try { res.write('__RESULT__' + JSON.stringify({ ok: code === 0, text }) + '\n'); } catch { /* ignore */ }
-    res.end();
+    try { res.end(); } catch { /* ignore */ }
   };
 
-  // Set up the extra tools (Graphify) after the engine installs. This is
-  // optional: if Python or pip is missing, we skip it and still report success.
-  const setupExtras = async (): Promise<string> => {
-    if (!hasPython()) {
-      send('Python not found: skipping Graphify setup (optional).');
-      return `${def.label} is installed. Graphify skipped (no Python).`;
+  try {
+    try { fs.mkdirSync(dir, { recursive: true }); } catch { /* ignore */ }
+    const pkgPath = path.join(dir, 'package.json');
+    if (!fs.existsSync(pkgPath)) {
+      try { fs.writeFileSync(pkgPath, JSON.stringify({ name: 'flock', version: '0.0.0', private: true }, null, 2)); } catch { /* ignore */ }
     }
-    send('--- Setting up Graphify (project map) ---');
-    const pipBin = spawnSync('pip3', ['--version'], { timeout: 3000 }).error ? 'pip' : 'pip3';
-    const ok = await new Promise<boolean>((resolve) => {
-      let child: any;
-      try {
-        child = spawn(pipBin, ['install', '--quiet', 'graphifyy'], { cwd: dir, env: process.env });
-      } catch (e) {
-        send(`pip could not start: ${String(e)}`);
-        resolve(false);
-        return;
+    const args = ['install', '--save', '--no-audit', '--no-fund', '--loglevel', 'http', ...def.packages];
+    const phone = isPhoneRuntime();
+
+    // Optional extras (Graphify). On a phone there is no Python and no
+    // child_process, so we never spawn pip there.
+    const setupExtras = async (): Promise<string> => {
+      if (phone || !hasPython()) {
+        send('Python not found: skipping Graphify setup (optional).');
+        return `${def.label} is installed. Graphify skipped (no Python on this device).`;
       }
+      send('--- Setting up Graphify (project map) ---');
+      const pipBin = spawnSync('pip3', ['--version'], { timeout: 3000 }).error ? 'pip' : 'pip3';
+      const ok = await new Promise<boolean>((resolve) => {
+        let child: any;
+        try {
+          child = spawn(pipBin, ['install', '--quiet', 'graphifyy'], { cwd: dir, env: process.env });
+        } catch (e) {
+          send(`pip could not start: ${String(e)}`);
+          resolve(false);
+          return;
+        }
+        let out = '';
+        const keep = (chunk: Buffer) => {
+          const s2 = chunk.toString();
+          out = (out + s2).slice(-2000);
+          s2.split(/\r?\n/).forEach((l) => { if (l.trim()) send(l); });
+        };
+        try { child.stdout.on('data', keep); } catch { /* ignore */ }
+        try { child.stderr.on('data', keep); } catch { /* ignore */ }
+        child.on('error', (err: any) => { send(`pip could not start: ${String(err)}`); resolve(false); });
+        child.on('close', (code: number | null) => { resolve((code ?? 1) === 0); });
+      });
+      if (ok) {
+        send('Graphify is ready. You can build a project map from the Files panel.');
+        return `${def.label} and Graphify are installed.`;
+      }
+      send('Graphify install did not finish. You can install it by hand later: pip install graphifyy');
+      return `${def.label} is installed. Graphify was not set up (optional).`;
+    };
+
+    if (!phone && hasNpmBinary()) {
+      const child = spawn('npm', args, { cwd: dir, env: process.env });
       let out = '';
       const keep = (chunk: Buffer) => {
-        const s = chunk.toString();
-        out = (out + s).slice(-2000);
-        s.split(/\r?\n/).forEach((l) => { if (l.trim()) send(l); });
+        const s2 = chunk.toString();
+        out = (out + s2).slice(-4000);
+        s2.split(/\r?\n/).forEach((l) => { if (l.trim()) send(l); });
       };
-      try { child.stdout.on('data', keep); } catch { /* ignore */ }
-      try { child.stderr.on('data', keep); } catch { /* ignore */ }
-      child.on('error', (err: any) => { send(`pip could not start: ${String(err)}`); resolve(false); });
-      child.on('close', (code: number | null) => { resolve((code ?? 1) === 0); });
-    });
-    if (ok) {
-      send('Graphify is ready. You can build a project map from the Files panel.');
-      return `${def.label} and Graphify are installed.`;
-    }
-    send('Graphify install did not finish. You can install it by hand later: pip install graphifyy');
-    return `${def.label} is installed. Graphify was not set up (optional).`;
-  };
-
-  if (hasNpmBinary()) {
-    const child = spawn('npm', args, { cwd: dir, env: process.env });
-    let out = '';
-    const keep = (chunk: Buffer) => {
-      const s = chunk.toString();
-      out = (out + s).slice(-4000);
-      s.split(/\r?\n/).forEach((l) => { if (l.trim()) send(l); });
-    };
-    child.stdout.on('data', keep);
-    child.stderr.on('data', keep);
-    child.on('error', (err) => {
-      send(`npm could not start: ${String(err)}`);
-      finish(1, `npm could not start: ${String(err)}`);
-    });
-    child.on('close', async (code) => {
-      const c = code ?? 1;
-      if (c !== 0) {
-        const tail = out.trim().split('\n').slice(-4).join('\n');
-        finish(c, `The install stopped with code ${c}. Last lines:\n${tail}`);
+      child.stdout.on('data', keep);
+      child.stderr.on('data', keep);
+      child.on('error', (err) => {
+        send(`npm could not start: ${String(err)}`);
+        finish(1, `npm could not start: ${String(err)}`);
+      });
+      child.on('close', async (code) => {
+        const c = code ?? 1;
+        if (c !== 0) {
+          const tail = out.trim().split('\n').slice(-4).join('\n');
+          finish(c, `The install stopped with code ${c}. Last lines:\n${tail}`);
+          return;
+        }
+        send('--- Engine installed. Setting up extras ---');
+        const extrasText = await setupExtras();
+        finish(0, extrasText + ' Note: engines run from the desktop app; on a phone the install is kept for sync.');
+      });
+    } else {
+      const cliPath = findNpmCli();
+      if (!cliPath) {
+        send('No npm found on this device.');
+        finish(1, `No one-click install available. Run by hand: ${def.install}`);
         return;
       }
-      send('--- Engine installed. Setting up extras ---');
-      const extrasText = await setupExtras();
-      finish(0, extrasText + ' Press Test on an account to be sure it runs.');
-    });
-  } else {
-    const cliPath = findNpmCli();
-    if (!cliPath) {
-      send('No npm found on this device.');
-      finish(1, `No one-click install available. Run by hand: ${def.install}`);
-      return;
-    }
-    try {
+      send(`Installing ${def.label} (${def.packages.join(', ')})...`);
       const result = await runNpmInProcess(cliPath, args, dir, send);
       const c = result.code;
       if (c !== 0) {
@@ -581,11 +587,13 @@ app.post('/api/engines/:id/install', async (req, res) => {
       }
       send('--- Engine installed. Setting up extras ---');
       const extrasText = await setupExtras();
-      finish(0, extrasText + ' Press Test on an account to be sure it runs.');
-    } catch (err) {
-      send(String(err));
-      finish(1, `The install stopped: ${String(err)}`);
+      finish(0, extrasText + ' Note: engines run from the desktop app; on a phone the install is kept for sync.');
     }
+  } catch (err) {
+    send(String(err));
+    finish(1, `The install stopped: ${String(err)}`);
+  } finally {
+    if (!finished) { /* finish() or the error path below settles it */ }
   }
 });
 

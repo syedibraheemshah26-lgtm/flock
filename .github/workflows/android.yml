@@ -32,7 +32,7 @@ jobs:
           mkdir -p android-app/app/src/main/assets/nodejs-project/dist
           cp dist-server/server.cjs android-app/app/src/main/assets/nodejs-project/server.cjs
           cp -r dist/* android-app/app/src/main/assets/nodejs-project/dist/
-          printf '%s\n' 'const base = process.argv[2] || process.cwd();' 'const nodeDir = base + "/nodejs-project";' 'process.env.FLOCK_HOME = base + "/.flock";' 'process.env.FLOCK_VAULT = base + "/vault";' 'process.env.FLOCK_DIST = nodeDir + "/dist";' 'process.env.FLOCK_INSTALL_DIR = nodeDir;' 'process.env.NODE_ENV = "production";' 'process.chdir(nodeDir);' 'require(nodeDir + "/server.cjs");' > android-app/app/src/main/assets/nodejs-project/main.js
+          printf '%s\n' 'const base = process.argv[2] || process.cwd();' 'const nodeDir = base + "/nodejs-project";' 'process.env.FLOCK_HOME = base + "/.flock";' 'process.env.FLOCK_VAULT = base + "/vault";' 'process.env.FLOCK_DIST = nodeDir + "/dist";' 'process.env.FLOCK_INSTALL_DIR = nodeDir;' 'process.env.FLOCK_PHONE = "1";' 'process.env.NODE_ENV = "production";' 'process.chdir(nodeDir);' 'require(nodeDir + "/server.cjs");' > android-app/app/src/main/assets/nodejs-project/main.js
           printf '{\n  "name": "flock-phone",\n  "version": "0.1.0",\n  "main": "main.js"\n}\n' > android-app/app/src/main/assets/nodejs-project/package.json
 
       - name: Bundle npm into the phone assets
@@ -97,7 +97,7 @@ jobs:
       - name: Stamp version code
         run: |
           sed -i "s/versionCode 1/versionCode ${GITHUB_RUN_NUMBER}/" android-app/app/build.gradle
-          sed -i "s/versionName '0.1.0'/versionName '0.2.0'/" android-app/app/build.gradle
+          sed -i "s/versionName '0.1.0'/versionName '0.3.0'/" android-app/app/build.gradle
 
       - name: Build the APK
         working-directory: android-app

@@ -31,6 +31,7 @@ export function App() {
   const [updateInfo, setUpdateInfo] = useState<{ url: string; version: string } | null>(null);
   const [updBusy, setUpdBusy] = useState(false);
   const [updProgress, setUpdProgress] = useState<number | null>(null);
+  const [updDismissed, setUpdDismissed] = useState(false);
   const [projectId, setProjectId] = useState('');
   const refreshTimer = useRef<number | null>(null);
   const started = useRef(false);
@@ -108,21 +109,22 @@ export function App() {
         const s = native.getPendingUpdate();
         if (s) {
           const o = JSON.parse(s);
-          if (o && o.url) setUpdateInfo({ url: o.url, version: o.version || '' });
+          if (o && o.url) { setUpdateInfo({ url: o.url, version: o.version || '' }); setUpdDismissed(false); }
         }
       } catch { /* ignore */ }
     };
     readPending();
     const onEvt = (e: Event) => {
       const d = (e as CustomEvent).detail;
-      if (d && d.url) setUpdateInfo({ url: d.url, version: d.version || '' });
+      if (d && d.url) { setUpdateInfo({ url: d.url, version: d.version || '' }); setUpdDismissed(false); }
     };
     window.addEventListener('flock-update', onEvt);
-    const timer = window.setInterval(readPending, 1000);
-    const stop = window.setTimeout(() => window.clearInterval(timer), 20000);
+    // Keep checking while the app is open. The native side may answer minutes
+    // after launch, and a dismissed update must come back on the next launch.
+    const timer = window.setInterval(readPending, 2000);
     // Ask the native side to check once more, in case the launch check has not finished.
     try { native.checkForUpdates(); } catch { /* ignore */ }
-    return () => { window.removeEventListener('flock-update', onEvt); window.clearInterval(timer); window.clearTimeout(stop); };
+    return () => { window.removeEventListener('flock-update', onEvt); window.clearInterval(timer); };
   }, []);
 
   // Poll download progress while an update is running.
@@ -266,7 +268,9 @@ export function App() {
 
         <div className="main">
           <div className="tabbar">
-            <button className="icon-btn" title="Sidebar" onClick={() => setSideOpen((v) => !v)}>☰</button>
+            <button className="icon-btn" title="Sidebar" onClick={() => setSideOpen((v) => !v)}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+            </button>
             {tabs.map((tab) => (
               <div
                 key={tab.key}
@@ -337,12 +341,12 @@ export function App() {
         ))}
       </div>
 
-      {updateInfo ? (
+      {updateInfo && !updDismissed ? (
         <div className="modal-back">
-          <div className="modal" style={{ maxWidth: 420 }}>
+          <div className="modal update-modal" style={{ maxWidth: 420 }} role="dialog" aria-label="Update available">
             <div className="modal-head"><h3>Update available</h3></div>
             <div className="modal-body">
-              <div className="hint">A new version of Flock is ready. Update now? The app restarts after install.</div>
+              <div className="hint">A new version of Flock is ready{updateInfo.version ? ` (${updateInfo.version})` : ''}. Update now? The app restarts after install. Your projects and sign-in stay on this phone.</div>
               {updBusy ? (
                 <div style={{ marginTop: 10 }}>
                   <div style={{ height: 8, background: 'var(--line)', borderRadius: 4, overflow: 'hidden' }}>
@@ -355,7 +359,7 @@ export function App() {
               ) : null}
             </div>
             <div className="modal-foot">
-              <button className="btn ghost" disabled={updBusy} onClick={() => setUpdateInfo(null)}>Later</button>
+              <button className="btn ghost" disabled={updBusy} onClick={() => setUpdDismissed(true)}>Later</button>
               <button className="btn primary" disabled={updBusy} onClick={() => {
                 const native = (window as unknown as { FlockNative?: { startUpdate: (u: string) => void } }).FlockNative;
                 if (native) { setUpdBusy(true); setUpdProgress(0); native.startUpdate(updateInfo.url); }
@@ -485,7 +489,7 @@ function Sidebar(props: {
             onClick={() => { ui.openView({ kind: 'home', id: 'home' }); props.onClose(); }}
             title="The start screen"
           >
-            <span className="mark">⌂</span>
+            <span className="mark"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/></svg></span>
             <b>Home</b>
             <small>start here</small>
           </button>
@@ -494,7 +498,7 @@ function Sidebar(props: {
             onClick={() => { ui.openView({ kind: 'studio', id: 'studio' }); props.onClose(); }}
             title="Animation studio: shots as code"
           >
-            <span className="mark">◇</span>
+            <span className="mark"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3l7 9-7 9-7-9 7-9Z"/></svg></span>
             <b>Animate</b>
             <small>make a video</small>
           </button>
@@ -579,7 +583,9 @@ function Sidebar(props: {
         <button className="btn tiny" onClick={() => ui.openPanel('engines')} title="Engines, accounts and models">
           Agents <span className={`badge ${state.accounts.some((a) => a.state === 'ready') ? 'ok' : 'warn'}`}>{state.accounts.filter((a) => a.state === 'ready').length}/{state.accounts.length}</span>
         </button>
-        <button className="btn tiny ghost" title="Settings" onClick={() => ui.openPanel('settings')}>⚙</button>
+        <button className="btn tiny ghost" title="Settings" onClick={() => ui.openPanel('settings')}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09A1.7 1.7 0 0 0 9 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.51 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.24.6.86 1 1.51 1H21a2 2 0 1 1 0 4h-.09c-.65 0-1.27.4-1.51 1Z"/></svg>
+        </button>
       </div>
     </aside>
   );

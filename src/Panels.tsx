@@ -82,7 +82,7 @@ function EnginesTab() {
         const ready = mine.filter((a) => a.state === 'ready').length;
         return (
           <div className="panel-card" key={e.id}>
-            <div className="row">
+            <div className="engine-row-head">
               <b>{e.label}</b>
               <span className={`badge ${e.found ? 'ok' : 'warn'}`}>{e.found ? e.version || 'found' : 'not installed'}</span>
               <span className="badge">{ready}/{mine.length} ready</span>
@@ -103,13 +103,23 @@ function EnginesTab() {
                     {installing === e.id ? 'Installing…' : `Install ${e.label}`}
                   </button>
                   {confirmInstall === e.id ? (
-                    <div className="panel-card" style={{ marginTop: 8, background: 'var(--accent-soft)' }}>
-                      <div className="hint">Install {e.label} into this app? This downloads packages and may take a minute. It also sets up the tools this engine needs, plus Graphify (the project map) where Python is available.</div>
-                      <div className="row">
-                        <button className="btn tiny primary" disabled={installing === e.id} onClick={async () => {
+                    <div className="install-confirm" role="dialog" aria-label={`Install ${e.label}`}>
+                      <div className="install-confirm-head">
+                        <span className="install-confirm-mark">
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M4 21h16"/></svg>
+                        </span>
+                        <b>Install {e.label}?</b>
+                      </div>
+                      <div className="hint">
+                        This downloads the agent into this app. It may take a minute.
+                        It also sets up the tools this engine needs, plus Graphify (the project map) where Python is available.
+                      </div>
+                      <div className="install-confirm-actions">
+                        <button className="btn ghost" onClick={() => setConfirmInstall(null)}>Cancel</button>
+                        <button className="btn primary" disabled={installing === e.id} onClick={async () => {
                           setConfirmInstall(null);
                           setInstalling(e.id);
-                          setMessage(`Installing ${e.label}… This can take a minute.`);
+                          setMessage(`Installing ${e.label}… This can take a minute. Keep the app open.`);
                           const lines: string[] = [];
                           try {
                             const headers: Record<string, string> = {};
@@ -119,6 +129,19 @@ function EnginesTab() {
                             const reader = res.body.getReader();
                             const dec = new TextDecoder();
                             let buf = '';
+                            const handleLine = (line: string) => {
+                              if (!line.trim()) return;
+                              if (line.startsWith('__RESULT__')) {
+                                try {
+                                  const r = JSON.parse(line.slice('__RESULT__'.length));
+                                  setMessage(r.text || '');
+                                  if (r.ok) ui.refresh();
+                                } catch { /* ignore */ }
+                              } else {
+                                lines.push(line);
+                                setMessage(lines.slice(-12).join('\n'));
+                              }
+                            };
                             while (true) {
                               const { done, value } = await reader.read();
                               if (done) break;
@@ -127,31 +150,16 @@ function EnginesTab() {
                               while ((i = buf.indexOf('\n')) >= 0) {
                                 const line = buf.slice(0, i);
                                 buf = buf.slice(i + 1);
-                                if (!line.trim()) continue;
-                                if (line.startsWith('__RESULT__')) {
-                                  try {
-                                    const r = JSON.parse(line.slice('__RESULT__'.length));
-                                    setMessage(r.text || '');
-                                    if (r.ok) { ui.refresh(); }
-                                  } catch { /* ignore */ }
-                                } else {
-                                  lines.push(line);
-                                  setMessage(lines.slice(-12).join('\n'));
-                                }
+                                handleLine(line);
                               }
                             }
-                            if (buf.trim()) {
-                              if (buf.startsWith('__RESULT__')) {
-                                try { const r = JSON.parse(buf.slice('__RESULT__'.length)); setMessage(r.text || ''); if (r.ok) { ui.refresh(); } } catch { /* ignore */ }
-                              } else { lines.push(buf); setMessage(lines.slice(-12).join('\n')); }
-                            }
+                            if (buf.trim()) handleLine(buf);
                           } catch (err) {
-                            setMessage(String(err));
+                            setMessage(`Install did not finish: ${String(err)}. The app is still open — try again, or install on the desktop app.`);
                           } finally {
                             setInstalling('');
                           }
-                        }}>Install now</button>
-                        <button className="btn tiny ghost" onClick={() => setConfirmInstall(null)}>Cancel</button>
+                        }}>{installing === e.id ? 'Installing…' : 'Install now'}</button>
                       </div>
                     </div>
                   ) : null}
@@ -180,7 +188,7 @@ function EnginesTab() {
           </div>
         );
       })}
-      {message ? <pre className="hint" style={{ whiteSpace: 'pre-wrap', maxHeight: 180, overflow: 'auto', background: 'var(--bg-2)', padding: 8, borderRadius: 8, margin: 0 }}>{message}</pre> : null}
+      {message ? <pre className="install-log">{message}</pre> : null}
     </>
   );
 }

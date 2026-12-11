@@ -59,6 +59,40 @@ export function installDir(): string {
   return process.env.FLOCK_INSTALL_DIR || process.cwd();
 }
 
+/**
+ * True inside the phone app. The phone build sets FLOCK_INSTALL_DIR (and the
+ * workflow writes FLOCK_PHONE=1 into main.js); the desktop app never does, so
+ * this is a safe phone check. On a phone, child_process is unavailable in
+ * nodejs-mobile, so anything that spawns a process must be skipped or it can
+ * kill the whole embedded server.
+ */
+export function isPhoneRuntime(): boolean {
+  return Boolean(process.env.FLOCK_INSTALL_DIR) && process.env.FLOCK_DESKTOP !== '1';
+}
+
+const ENGINE_PACKAGES: Record<CliEngineId, string> = {
+  claude: '@anthropic-ai/claude-code',
+  codex: '@openai/codex',
+  opencode: 'opencode-ai',
+  deepseek: '@deepseek-ai/dsh',
+};
+
+/** The locally installed CLI path inside the app folder, or null. */
+export function localEngineBin(id: CliEngineId): string | null {
+  const name = id === 'claude' ? 'claude' : id === 'codex' ? 'codex' : id === 'deepseek' ? 'dsh' : 'opencode';
+  const local = path.join(installDir(), 'node_modules', '.bin', name);
+  try { return fs.existsSync(local) ? local : null; } catch { return null; }
+}
+
+/** Version of a locally installed engine, read from its package.json (no spawn). */
+function localEngineVersion(id: CliEngineId): string {
+  try {
+    const pkg = path.join(installDir(), 'node_modules', ...ENGINE_PACKAGES[id].split('/'), 'package.json');
+    const data = JSON.parse(fs.readFileSync(pkg, 'utf8')) as { version?: string };
+    return data.version || '';
+  } catch { return ''; }
+}
+
 /** Find a CLI: FLOCK_<NAME>_BIN, then the project, then the PATH. */
 export function engineBin(id: CliEngineId): string {
   const custom = process.env[`FLOCK_${id.toUpperCase()}_BIN`];
@@ -227,6 +261,9 @@ export function engine(id: CliEngineId): CliEngine {
 }
 
 function versionOf(bin: string): string {
+  // On a phone there is no child_process: spawning here is what made the app
+  // die. Read the version from the installed package instead.
+  if (isPhoneRuntime()) return '';
   try {
     const out = spawnSync(bin, ['--version'], { timeout: 4000, encoding: 'utf8' });
     if (out.error) return '';
@@ -240,15 +277,18 @@ let cache: { at: number; list: EngineInfo[] } = { at: 0, list: [] };
 
 export function detectEngines(force = false): EngineInfo[] {
   if (!force && Date.now() - cache.at < 30_000) return cache.list;
+  const phone = isPhoneRuntime();
   const list = ENGINE_ORDER.map((id) => {
     const e = ENGINES[id];
     const bin = engineBin(id);
-    const version = versionOf(bin);
+    const localVersion = phone ? localEngineVersion(id) : '';
+    const version = phone ? localVersion : versionOf(bin);
+    const found = phone ? Boolean(localEngineBin(id)) : Boolean(version);
     return {
       id,
       label: e.label,
       command: bin,
-      found: Boolean(version),
+      found,
       version,
       free: e.free,
       install: e.install,
@@ -280,6 +320,9 @@ export function findNpmCli(): string | null {
 }
 
 export function hasNpmBinary(): boolean {
+  // On a phone there is no child_process, so an npm binary can never run.
+  // Always use the in-process npm there.
+  if (isPhoneRuntime()) return false;
   try {
     const out = spawnSync('npm', ['--version'], { timeout: 3000, encoding: 'utf8' });
     return !out.error;
@@ -294,17 +337,21 @@ export function runNpmInProcess(cliPath: string, args: string[], cwd: string, on
     const prevCwd = process.cwd();
     const prevArgv = process.argv.slice();
     const prevExit = process.exit;
+    const prevExitCode = process.exitCode;
     let resolved = false;
     let restoreOut = () => {};
     let restoreErr = () => {};
+    const timers: ReturnType<typeof setTimeout>[] = [];
     const done = (code: number, error?: string) => {
       if (resolved) return;
       resolved = true;
       process.exit = prevExit;
       process.argv = prevArgv;
+      process.exitCode = prevExitCode;
       try { process.chdir(prevCwd); } catch { /* ignore */ }
       restoreOut();
       restoreErr();
+      for (const t of timers) clearTimeout(t);
       resolve({ code, error });
     };
     try { process.chdir(cwd); } catch { /* ignore */ }
@@ -327,7 +374,20 @@ export function runNpmInProcess(cliPath: string, args: string[], cwd: string, on
     };
     restoreOut = patch(process.stdout);
     restoreErr = patch(process.stderr);
-    process.exit = ((code?: number) => { process.exitCode = code || process.exitCode; }) as typeof process.exit;
+    // Never let npm exit the app. Swallow the exit call and remember the code.
+    let installExitCode = 0;
+    const realExit = prevExit;
+    process.exit = ((code?: number) => {
+      installExitCode = Number(code) || 0;
+      process.exitCode = prevExitCode;
+      // Do not call the real exit: on a phone that closes the whole app.
+      void realExit;
+    }) as typeof process.exit;
+    // A late unhandled rejection from npm must not crash the embedded server.
+    const onUnhandled = () => { /* npm reported through its own promise */ };
+    try { process.on('unhandledRejection', onUnhandled); } catch { /* ignore */ }
+    const timeout = setTimeout(() => done(124, 'The install took too long and was stopped.'), 15 * 60 * 1000);
+    timers.push(timeout);
     let ret: any;
     try {
       const cliModulePath = path.join(path.dirname(cliPath), '..', 'lib', 'cli.js');
@@ -335,13 +395,16 @@ export function runNpmInProcess(cliPath: string, args: string[], cwd: string, on
       const cliFn = require(cliModulePath);
       ret = cliFn(process);
     } catch (e: any) {
+      try { process.removeListener('unhandledRejection', onUnhandled); } catch { /* ignore */ }
       done(1, e && e.message);
       return;
     }
     const finalize = () => {
       if (resolved) return;
-      try { (process as any).emit('exit', process.exitCode || 0); } catch { /* ignore */ }
-      done(Number(process.exitCode) || 0);
+      try { process.removeListener('unhandledRejection', onUnhandled); } catch { /* ignore */ }
+      // Restore exit code before resolving, so later done() keeps it clean.
+      process.exitCode = prevExitCode;
+      done(installExitCode || 0);
     };
     if (ret && typeof ret.then === 'function') {
       ret.then(finalize, (e: any) => done(1, e && e.message));

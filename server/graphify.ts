@@ -55,6 +55,8 @@ export function graphSummary(folder: string): GraphSummary | null {
 
 /** Is Python available on this machine? */
 export function hasPython(): boolean {
+  // Phones have no child_process, so spawning Python can kill the app.
+  if (process.env.FLOCK_PHONE === '1' || process.env.FLOCK_INSTALL_DIR) return false;
   for (const bin of ['python3', 'python']) {
     try {
       const out = spawnSync(bin, ['--version'], { timeout: 3000, encoding: 'utf8' });
@@ -67,6 +69,10 @@ export function hasPython(): boolean {
 /** Run Graphify on a folder. Returns a short result text. */
 export function buildGraph(folder: string): Promise<{ ok: boolean; text: string }> {
   return new Promise((resolve) => {
+    if (!hasPython()) {
+      resolve({ ok: false, text: 'Python is not available on this device. Install Python, then: pip install graphifyy' });
+      return;
+    }
     const python = spawnSync('python3', ['--version'], { timeout: 3000 }).error ? 'python' : 'python3';
     // Try the module form first, then the CLI entry point.
     const attempts: { cmd: string; args: string[] }[] = [

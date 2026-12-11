@@ -52,21 +52,21 @@ export function HomeView() {
 
       <div className="home-cards">
         <button className="home-card" onClick={() => void startAgent()}>
-          <span className="home-icon">◐</span>
+          <span className="home-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M18.4 5.6l-2.2 2.2M7.8 16.2l-2.2 2.2"/><circle cx="12" cy="12" r="3.4"/></svg></span>
           <b>Build something with an agent</b>
           <span>Ask for a change. The agent edits files in your project folder. You can undo any turn with ↶.</span>
           <span className="home-go">Start an agent →</span>
         </button>
 
         <button className="home-card" onClick={() => ui.openView({ kind: 'studio', id: 'studio' })}>
-          <span className="home-icon">◇</span>
+          <span className="home-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3l7 9-7 9-7-9 7-9Z"/><path d="M5 12h14"/></svg></span>
           <b>Make an animation</b>
           <span>Write one line about the shot, pick a look, and get a moving scene you can save as video.</span>
           <span className="home-go">{shots.length ? `Open the studio (${shots.length} shot${shots.length === 1 ? '' : 's'}) →` : 'Open the studio →'}</span>
         </button>
 
         <button className="home-card" onClick={openBoard}>
-          <span className="home-icon">▦</span>
+          <span className="home-icon"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="8" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="13" width="8" height="8" rx="1.5"/></svg></span>
           <b>Open your board</b>
           <span>All chats, notes and cards on one canvas. Drag them around and zoom out for the big picture.</span>
           <span className="home-go">Open the board →</span>
