@@ -23,16 +23,18 @@ if [ ! -f "$ENGINES/package.json" ]; then
 fi
 
 # Node + npm (npm comes with Node in Termux, so this script uses npm only).
-# Node must really run, not just exist: an old C++ library can stop it with
-# a "cannot locate symbol" error. If so, update the library and Node together.
+# Node must really run, not just exist: it can stop with a "cannot locate
+# symbol" error when its C++ library is older than Node. Reinstall both.
+# (No full 'pkg upgrade': that upgrades every package and takes a long time.)
 if ! node --version >/dev/null 2>&1; then
-  echo "Fixing Node in Termux (updates its libraries)..."
-  pkg upgrade -y libc++ nodejs npm >/dev/null 2>&1 || true
-  pkg install -y libc++ nodejs npm >/dev/null 2>&1 || true
+  echo "Fixing Node (reinstall, about 1 minute)..."
+  pkg install -y libc++ >/dev/null 2>&1 || true
+  pkg reinstall -y nodejs npm >/dev/null 2>&1 || pkg install -y nodejs npm >/dev/null 2>&1 || true
 fi
 if ! node --version >/dev/null 2>&1; then
-  echo "Node still does not run. Run this by hand, then start again:"
-  echo "  pkg upgrade -y libc++ nodejs npm"
+  echo "Node still does not run. Run this once by hand, then start again:"
+  echo "  pkg upgrade -y"
+  echo "  pkg reinstall -y nodejs npm"
   exit 1
 fi
 
