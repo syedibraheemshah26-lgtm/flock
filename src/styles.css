@@ -1116,4 +1116,12 @@ html[data-ui='mint-light'] .badge.ok, html[data-ui='daylight'] .badge.ok { color
   .menu { max-width: calc(100vw - 16px); }
   .install-confirm-actions { flex-direction: column-reverse; }
   .install-confirm-actions .btn { min-height: 44px; }
+
+  /* The install log must be easy to read on a phone. */
+  .install-log {
+    max-height: 40dvh; padding: 12px;
+    font-size: 12.5px; line-height: 1.6;
+  }
+  .progress { height: 10px; }
+  .progress-label { font-size: 12px; }
 }
