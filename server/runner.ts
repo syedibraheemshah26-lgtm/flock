@@ -94,6 +94,18 @@ export class Runner {
     return toTurnProvider(provider);
   }
 
+  /**
+   * The custom model bound to one account. Such an account runs without a paid
+   * sign-in: the CLI talks to the endpoint and the key comes from the vault.
+   */
+  private accountProvider(id: string): TurnProvider | null {
+    if (!id || id === 'demo' || id === 'provider') return null;
+    const account = this.accounts.get(id);
+    if (!account?.providerId) return null;
+    const provider = this.vault.providers.find((p) => p.id === account.providerId);
+    return provider ? toTurnProvider(provider) : null;
+  }
+
   private runs = new Map<string, TurnRun>();
   private streams = new Map<string, { message: ChatMessage; timer: NodeJS.Timeout | null }>();
 
@@ -248,6 +260,9 @@ export class Runner {
 
     for (let attempt = 0; attempt < candidates.length; attempt += 1) {
       const account = candidates[attempt];
+      // An account may bring its own model. Then its errors never mark a paid
+      // account as limited or logged out.
+      const accountBrain = brain || this.accountProvider(account.id);
       const freshSession = attempt > 0 || this.countDoneTurns(chat) === 0;
       if (attempt > 0) {
         // A different account cannot resume the old session id.
@@ -283,7 +298,7 @@ export class Runner {
         this.streams.delete(`${chat.id}:${message.id}`);
         message.status = 'limit';
         message.error = result.error || 'Usage limit reached.';
-        if (!brain) this.accounts.markLimited(account, message.error, result.resetAt);
+        if (!accountBrain) this.accounts.markLimited(account, message.error, result.resetAt);
         chat.accountId = account.id;
         this.vault.saveChat(chat);
         this.emitChat(chat);
@@ -317,7 +332,7 @@ export class Runner {
         message.accountLabel = account.label;
         chat.accountId = account.id;
         gotReply = true;
-        if (!brain) this.accounts.markUsed(account, result.usage);
+        this.accounts.markUsed(account, result.usage);
         this.vault.bumpStats(result.usage, result.lines);
         this.vault.saveChat(chat);
         this.emitChat(chat);
@@ -330,7 +345,7 @@ export class Runner {
       chat.lastError = message.error;
       // A provider turn has no paid account to blame: a bad provider key is
       // fixed in Custom models, not by marking an account needs-login.
-      if (!brain && /not logged in|invalid api key|unauthori[sz]ed|please run \/login|oauth/i.test(message.error)) {
+      if (!accountBrain && /not logged in|invalid api key|unauthori[sz]ed|please run \/login|oauth/i.test(message.error)) {
         this.accounts.markNeedsLogin(account, message.error);
       }
       chat.status = 'idle';
@@ -588,8 +603,9 @@ export class Runner {
     }
 
     return new Promise((resolve) => {
-      // A custom provider on Claude Code arrives through the environment.
-      const provider = this.providerFor(chat);
+      // A custom provider on Claude Code arrives through the environment. It
+      // can come from the chat or from the account that runs this turn.
+      const provider = this.providerFor(chat) || this.accountProvider(account.id);
       const built = def.args({ prompt, model: chat.model, workdir, permission: chat.permission, configDir: account.configDir, provider });
       const args = built.args;
       if (freshSession) args.push('--session-id', chat.sessionId);
@@ -767,8 +783,9 @@ export class Runner {
     return new Promise((resolve) => {
       const hadTurns = this.countDoneTurns(chat) > 0;
       const body = hadTurns ? `${digestChat(chat)}\n\n---\n\n${prompt}` : prompt;
-      // A custom provider can be the brain of this CLI engine.
-      const provider = this.providerFor(chat);
+      // A custom provider can be the brain of this CLI engine. It can come
+      // from the chat or from the account that runs this turn.
+      const provider = this.providerFor(chat) || this.accountProvider(account.id);
       const built = def.args({
         prompt: body,
         model: chat.model,

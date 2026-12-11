@@ -53,24 +53,38 @@ function EnginesPanel() {
         <button className={`seg${tab === 'accounts' ? ' on' : ''}`} onClick={() => setTab('accounts')}>Accounts <span className="badge">{state.accounts.length}</span></button>
         <button className={`seg${tab === 'models' ? ' on' : ''}`} onClick={() => setTab('models')}>Custom models <span className="badge">{state.providers.length}</span></button>
       </div>
-      {tab === 'engines' ? <EnginesTab /> : tab === 'accounts' ? <AccountsPanel /> : <ProvidersPanel />}
+      {tab === 'engines' ? <EnginesTab onGoModels={() => setTab('models')} /> : tab === 'accounts' ? <AccountsPanel /> : <ProvidersPanel />}
     </>
   );
 }
 
-function EnginesTab() {
+function EnginesTab({ onGoModels }: { onGoModels: () => void }) {
   const ui = useUi();
   const { state } = ui;
   const [message, setMessage] = useState('');
   const [installing, setInstalling] = useState('');
   const [confirmInstall, setConfirmInstall] = useState<string | null>(null);
+  const [addingFor, setAddingFor] = useState<string | null>(null);
   const [dlProgress, setDlProgress] = useState<number | null>(null);
   const [dlLabel, setDlLabel] = useState('');
 
-  const addAccount = async (engine: string) => {
-    const account = await api.post<Account>('/api/accounts', { engine });
-    ui.refresh();
-    setMessage(`Added ${account.label}. Press Sign in on that account.`);
+  const providerName = (id?: string | null) => state.providers.find((p) => p.id === id)?.name || 'custom model';
+
+  // A plan account needs a sign-in. A model account does not: it is ready as
+  // soon as it exists, and the CLI talks to the endpoint with that model's key.
+  const addAccount = async (engine: string, providerId?: string) => {
+    try {
+      const body: Record<string, string> = { engine };
+      if (providerId) body.providerId = providerId;
+      const account = await api.post<Account>('/api/accounts', body);
+      setAddingFor(null);
+      ui.refresh();
+      setMessage(providerId
+        ? `Added ${account.label}. It is ready: this account runs on ${providerName(providerId)}. No sign-in needed.`
+        : `Added ${account.label}. Press Sign in on that account.`);
+    } catch (err) {
+      setMessage(String(err));
+    }
   };
 
   const runInstall = async (e: { id: string; label: string }) => {
@@ -142,20 +156,9 @@ function EnginesTab() {
   return (
     <>
       <div className="hint panel-intro">
-        Pick an agent program, install it once, then add an account and sign in.
-        When one account runs out of its limit, the next ready one carries on.
+        Install an agent once. Then add an account: sign in to a plan, or use one of your own models.
+        When one account hits its limit, the next ready one carries on.
       </div>
-      <div className="panel-card engine-custom-note">
-        <b>No paid Claude account? Use your own model.</b>
-        <span className="hint">
-          Add a custom model in the <b>Custom models</b> tab (your pooled gateway, OpenRouter, Ollama…),
-          install Claude Code below, then in any chat pick <b>Claude Code + your model</b> in the model menu.
-          Claude Code then talks to your endpoint — no Claude subscription needed.
-        </span>
-      </div>
-      {state.providers.length ? (
-        <div className="hint">Your custom models: {state.providers.map((p) => p.name).join(', ')}. Pick one in a chat's model menu to run it on Claude Code.</div>
-      ) : null}
       {installing ? (
         <div className="progress-row">
           <div className="progress" role="progressbar" aria-label={`${state.engines.find((x) => x.id === installing)?.label || 'Install'} download progress`}>
@@ -188,11 +191,18 @@ function EnginesTab() {
               </div>
             </div>
 
+            {e.advice ? (
+              <div className="engine-advice">
+                <b>Termux note</b>
+                <span>{e.advice}</span>
+              </div>
+            ) : null}
+
             {e.issue ? (
               <div className="engine-issue">
                 <b>It is installed, but it does not start.</b>
                 <code>{e.issue}</code>
-                <span>Press Reinstall below to download it again.</span>
+                <span>{e.advice ? 'Press Reinstall below to install the Termux version again.' : 'Press Reinstall below to download it again.'}</span>
               </div>
             ) : null}
 
@@ -226,26 +236,55 @@ function EnginesTab() {
                 <span className={`dot state-${a.state}`} />
                 <span className="acct-name">{a.label}</span>
                 <span className={`badge ${a.state === 'ready' ? 'ok' : a.state === 'cooling' ? 'warn' : 'err'}`}>{a.state}</span>
+                {a.providerId ? <span className="badge quiet" title={a.providerId}>{providerName(a.providerId)}</span> : null}
                 <div className="grow" />
+                {a.providerId ? null : (
+                  <button className="btn tiny" onClick={async () => {
+                    const res = await api.post<{ ok: boolean; url?: string; text: string }>(`/api/accounts/${a.id}/login`);
+                    setMessage(res.url ? `Open this link: ${res.url}` : res.text);
+                  }}>Sign in</button>
+                )}
                 <button className="btn tiny" onClick={async () => {
-                  const res = await api.post<{ ok: boolean; url?: string; text: string }>(`/api/accounts/${a.id}/login`);
-                  setMessage(res.url ? `Open this link: ${res.url}` : res.text);
-                }}>Sign in</button>
-                <button className="btn tiny" onClick={async () => {
-                  const res = await api.post<{ ok: boolean; text: string }>(`/api/accounts/${a.id}/test`);
+                  const res = a.providerId
+                    ? await api.post<{ ok: boolean; text: string }>(`/api/providers/${a.providerId}/test`)
+                    : await api.post<{ ok: boolean; text: string }>(`/api/accounts/${a.id}/test`);
                   setMessage(`${a.label}: ${res.text}`);
                   ui.refresh();
                 }}>Test</button>
               </div>
             ))}
 
-            {e.found ? (
-              <button className="btn tiny engine-add" onClick={() => void addAccount(e.id)}>+ Add account</button>
-            ) : null}
+            {addingFor === e.id ? (
+              <div className="add-account">
+                <b>How does this account run?</b>
+                <button className="add-option" onClick={() => void addAccount(e.id)}>
+                  <span className="add-option-title">Sign in to a plan</span>
+                  <span className="hint">Uses the {e.label} plan of one account. Needs a sign-in.</span>
+                </button>
+                {state.providers.map((p) => (
+                  <button className="add-option" key={p.id} onClick={() => void addAccount(e.id, p.id)}>
+                    <span className="add-option-title">Use {p.name}</span>
+                    <span className="hint">Your own API and key. No {e.label} account and no sign-in.</span>
+                  </button>
+                ))}
+                {state.providers.length ? null : (
+                  <button className="add-option" onClick={onGoModels}>
+                    <span className="add-option-title">Add a custom model first</span>
+                    <span className="hint">Any OpenAI or Anthropic endpoint: OpenRouter, a gateway, Ollama.</span>
+                  </button>
+                )}
+                <button className="btn tiny ghost" onClick={() => setAddingFor(null)}>Cancel</button>
+              </div>
+            ) : (
+              <button className="btn tiny engine-add" disabled={!e.found} onClick={() => setAddingFor(e.id)}>
+                + Add account
+              </button>
+            )}
 
             <details className="engine-more">
               <summary>Advanced</summary>
               <div className="hint">Install by hand: <code>{e.install}</code></div>
+              {e.id === 'claude' && e.advice ? <div className="hint">In Termux: <code>npm install -g @anthropic-ai/claude-code@2.1.112</code></div> : null}
               {e.note ? <div className="hint">{e.note}</div> : null}
               <div className="hint">Sign in by hand: <code>{e.login}</code></div>
             </details>
@@ -261,6 +300,7 @@ function AccountsPanel() {
   const { state } = ui;
   const [label, setLabel] = useState('');
   const [engine, setEngine] = useState<string>('claude');
+  const [model, setModel] = useState('');
   const [token, setToken] = useState('');
   const [message, setMessage] = useState('');
   const [tokenFor, setTokenFor] = useState<string | null>(null);
@@ -268,9 +308,13 @@ function AccountsPanel() {
   const [qrFor, setQrFor] = useState<string | null>(null);
 
   const add = async () => {
-    const account = await api.post<Account>('/api/accounts', { label, plan: 'Free', token: token || undefined, engine });
+    const account = await api.post<Account>('/api/accounts', {
+      label, plan: 'Free', token: token || undefined, engine,
+      providerId: model || undefined,
+    });
     setLabel('');
     setToken('');
+    setModel('');
     ui.refresh();
     setMessage(`Added ${account.label}. ${account.state === 'ready' ? 'It is ready.' : 'Sign in now, or paste a token.'}`);
   };
@@ -291,9 +335,18 @@ function AccountsPanel() {
           </div>
         </div>
         <div className="field">
-          <label>Paste a Claude token (optional)</label>
-          <input value={token} onChange={(e) => setToken(e.target.value)} placeholder="sk-ant-oat…  (stored in the account's own config dir)" type="password" />
+          <label>Runs on</label>
+          <select value={model} onChange={(e) => setModel(e.target.value)}>
+            <option value="">A plan account (sign in)</option>
+            {state.providers.map((p) => <option key={p.id} value={p.id}>Your model: {p.name}</option>)}
+          </select>
         </div>
+        {model ? null : (
+          <div className="field">
+            <label>Paste a token (optional)</label>
+            <input value={token} onChange={(e) => setToken(e.target.value)} placeholder="sk-ant-oat…  (stored in the account's own config dir)" type="password" />
+          </div>
+        )}
         <div className="row">
           <button className="btn primary" onClick={() => void add()}>Add account</button>
           <span className="hint">Each account keeps its own config folder, so the sign-ins stay apart.</span>
@@ -315,7 +368,8 @@ function AccountsPanel() {
             <span className={`dot state-${account.state}`} />
             <div className="meta">
               <b>{account.label}</b> <span className="badge">{account.engine || 'claude'}</span>{' '}
-              <span className={`badge ${account.state === 'ready' ? 'ok' : account.state === 'cooling' ? 'warn' : 'err'}`}>{account.state}</span>
+              <span className={`badge ${account.state === 'ready' ? 'ok' : account.state === 'cooling' ? 'warn' : 'err'}`}>{account.state}</span>{' '}
+              {account.providerId ? <span className="badge quiet">{state.providers.find((p) => p.id === account.providerId)?.name || 'custom model'}</span> : null}
               <div>
                 priority {index + 1} · {account.turns} turns · {tokens(account.outputTokens)} out · last used {account.lastUsedAt ? timeAgo(account.lastUsedAt) : 'never'}
                 {account.resetAt ? ` · back at ${new Date(account.resetAt).toLocaleTimeString()}` : ''}
@@ -324,18 +378,24 @@ function AccountsPanel() {
             </div>
           </div>
           <div className="row">
+            {account.providerId ? null : (
+              <button className="btn tiny" onClick={async () => {
+                const res = await api.post<{ ok: boolean; url?: string; text: string }>(`/api/accounts/${account.id}/login`);
+                if (res.url) { setQrFor(res.url); setMessage(`Open this link and sign in: ${res.url}`); }
+                else setMessage(res.text || 'No sign-in link came back.');
+                ui.refresh();
+              }}>Sign in</button>
+            )}
             <button className="btn tiny" onClick={async () => {
-              const res = await api.post<{ ok: boolean; url?: string; text: string }>(`/api/accounts/${account.id}/login`);
-              if (res.url) { setQrFor(res.url); setMessage(`Open this link and sign in: ${res.url}`); }
-              else setMessage(res.text || 'No sign-in link came back.');
-              ui.refresh();
-            }}>Sign in</button>
-            <button className="btn tiny" onClick={async () => {
-              const res = await api.post<{ ok: boolean; text: string }>(`/api/accounts/${account.id}/test`);
+              const res = account.providerId
+                ? await api.post<{ ok: boolean; text: string }>(`/api/providers/${account.providerId}/test`)
+                : await api.post<{ ok: boolean; text: string }>(`/api/accounts/${account.id}/test`);
               setMessage(`${account.label}: ${res.text}`);
               ui.refresh();
             }}>Test</button>
-            <button className="btn tiny" onClick={() => { setTokenFor(account.id); setPasteValue(''); }}>Paste token</button>
+            {account.providerId ? null : (
+              <button className="btn tiny" onClick={() => { setTokenFor(account.id); setPasteValue(''); }}>Paste token</button>
+            )}
             <button className="btn tiny" onClick={async () => {
               await api.patch(`/api/accounts/${account.id}`, { state: account.state === 'paused' ? 'ready' : 'paused', enabled: account.state !== 'paused' });
               ui.refresh();
@@ -439,9 +499,8 @@ function ProvidersPanel() {
       <div className="hint">
         Any endpoint with your own address and key works here: OpenRouter, Groq, Together,
         LM Studio, Ollama (<code>http://localhost:11434/v1</code>), vLLM or your own pooled gateway.
-        <b>Best way with Claude Code:</b> install Claude Code in the Engines tab, then in a chat open the
-        model menu, pick <b>Claude Code</b>, then pick this model. Claude Code keeps its tools and talks
-        to your endpoint — no paid Claude account needed. You can also pick the model on its own and
+        <b>To run this as an agent:</b> press <b>+ Add account</b> on an engine in the Engines tab and pick
+        this model. That account needs no sign-in. You can also pick the model in a chat's model menu and
         Flock drives it directly with five tools (list, read, write, edit, run a command).
       </div>
 

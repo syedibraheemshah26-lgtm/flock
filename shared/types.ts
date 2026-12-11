@@ -28,6 +28,8 @@ export interface EngineInfo {
   install: string;
   /** The exact command to sign in, with this account's config folder. */
   login: string;
+  /** Plain words about this device, when the engine needs special steps. */
+  advice?: string;
 }
 
 /** A look for the animation studio: built in or your own. */
@@ -194,6 +196,8 @@ export interface Account {
   outputTokens: number;
   configDir: string;
   hasToken: boolean;
+  /** A custom model that runs this account. No sign-in is needed for it. */
+  providerId?: string | null;
 }
 
 export interface Note {

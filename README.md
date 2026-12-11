@@ -264,6 +264,12 @@ copy of the script itself, so the script stays new.)
 
 - Engines live in `~/.flock/engines`. The script installs Claude Code there
   once; later starts skip it.
+- Claude Code 2.1.113 and later is a native Linux binary built for glibc.
+  Android uses Bionic, so that binary cannot start in Termux. 2.1.112 is the
+  last release that is plain JavaScript, so Flock installs 2.1.112 and sets
+  `DISABLE_AUTOUPDATER=1`. `npm install -g @anthropic-ai/claude-code` alone
+  will not work in Termux. For a current Claude Code, use the desktop app,
+  or Ubuntu inside `proot-distro`.
 - The downloaded app cannot read Termux home (Android sandbox). It checks
   its own `<app files>/.flock/engines` and the shared `/sdcard/Flock/engines`
   folder, so an engine there is detected after an app update too.
@@ -274,6 +280,8 @@ copy of the script itself, so the script stays new.)
 - In Termux the real Claude Code runs, so a custom model on Claude Code
   works there. In the downloaded app the engine binary cannot run (no
   subprocess support); the app still detects the install.
+- No paid Claude account? In Agents press **+ Add account** and pick one of
+  your own models. That account starts ready and needs no sign-in.
 
 ## Cloud: a landing page, and sync only
 

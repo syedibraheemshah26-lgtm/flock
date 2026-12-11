@@ -91,6 +91,21 @@ export function isPhoneRuntime(): boolean {
   return process.env.FLOCK_PHONE === '1' || Boolean(process.env.FLOCK_INSTALL_DIR);
 }
 
+/**
+ * True in Termux. Android has no glibc, so Claude Code 2.1.113 and later (a
+ * native glibc binary) cannot start there. Flock installs 2.1.112, the last
+ * release that is plain JavaScript.
+ */
+export function isTermux(): boolean {
+  if (process.platform === 'android') return true;
+  if (process.env.TERMUX_VERSION) return true;
+  if ((process.env.PREFIX || '').includes('com.termux')) return true;
+  try { return fs.existsSync('/data/data/com.termux/files/usr'); } catch { return false; }
+}
+
+/** The Claude Code version that still runs in Termux. */
+export const CLAUDE_TERMUX_VERSION = '2.1.112';
+
 export const PHONE_NO_SPAWN = 'This needs a desktop computer. Phones cannot run this command here, so Flock skipped it instead of closing the app.';
 
 /** spawnSync that never runs on a phone and never throws. */
@@ -178,6 +193,9 @@ export const ENGINES: Record<CliEngineId, CliEngine> = {
     env: (configDir, token) => {
       const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: configDir };
       if (token) env.CLAUDE_CODE_OAUTH_TOKEN = token;
+      // Termux installs the last JavaScript release. Pin it: an update would
+      // pull the glibc binary and the CLI would stop starting.
+      if (isTermux()) env.DISABLE_AUTOUPDATER = '1';
       delete env.CLAUDECODE;
       return env;
     },
@@ -353,6 +371,10 @@ export function detectEngines(force = false): EngineInfo[] {
     const version = phone ? localVersion : check.version || localVersion;
     const issue = check.asked && !check.version && localEngineBin(id) ? check.issue : '';
     const found = phone ? Boolean(localEngineBin(id) || localVersion) : Boolean(version || localEngineBin(id));
+    // Say plainly what this device can run. The client shows it in the card.
+    const advice = id === 'claude' && isTermux() && !phone
+      ? `Android has no build of Claude Code 2.1.113 or later. Flock installs ${CLAUDE_TERMUX_VERSION}, the last version that runs in Termux, and turns off its auto-update.`
+      : '';
     return {
       id,
       label: e.label,
@@ -365,6 +387,7 @@ export function detectEngines(force = false): EngineInfo[] {
       login: e.hint(path.join(HOME, 'accounts', '<account>', id)),
       packages: e.packages,
       note: e.note,
+      advice,
     };
   });
   cache = { at: Date.now(), list };

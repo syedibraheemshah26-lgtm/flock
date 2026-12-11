@@ -19,20 +19,23 @@ export class AccountStack {
 
   get(id: string): Account | undefined { return this.vault.accounts.find((a) => a.id === id); }
 
-  create(input: { label?: string; plan?: string; token?: string; engine?: CliEngineId }): Account {
+  create(input: { label?: string; plan?: string; token?: string; engine?: CliEngineId; providerId?: string | null }): Account {
     const id = newId('acct');
     const engineId: CliEngineId = input.engine || 'claude';
     const configDir = engine(engineId).configDir(path.join(ACCOUNTS_DIR, id));
     fs.mkdirSync(configDir, { recursive: true });
     const sameEngine = this.vault.accounts.filter((a) => a.engine === engineId).length;
+    // An account can run on a custom model instead of a paid plan. Such an
+    // account needs no sign-in, so it starts ready.
+    const providerId = input.providerId || null;
     const account: Account = {
       id,
       label: input.label?.trim() || `${engine(engineId).label} ${sameEngine + 1}`,
-      plan: input.plan || 'Free',
+      plan: providerId ? 'Custom model' : (input.plan || 'Free'),
       engine: engineId,
       priority: this.vault.accounts.length,
       enabled: true,
-      state: 'needs_login',
+      state: providerId ? 'ready' : 'needs_login',
       resetAt: null,
       lastUsedAt: null,
       lastError: null,
@@ -41,6 +44,7 @@ export class AccountStack {
       outputTokens: 0,
       configDir,
       hasToken: false,
+      providerId,
     };
     if (input.token) this.setToken(account, input.token);
     this.vault.accounts.push(account);
@@ -105,6 +109,7 @@ export class AccountStack {
   }
 
   hasCredential(a: Account): boolean {
+    if (a.providerId) return true;
     if (this.getToken(a)) return true;
     if (a.engine === 'codex') return fs.existsSync(path.join(a.configDir, 'auth.json'));
     if (a.engine === 'opencode') return fs.existsSync(path.join(a.configDir, 'data', 'opencode', 'auth.json'));
@@ -142,7 +147,7 @@ export class AccountStack {
   diagnose(chat: Chat, engineId: CliEngineId = 'claude'): string {
     const mine = this.forEngine(engineId);
     const label = engine(engineId).label;
-    if (mine.length === 0) return `No ${label} account yet. Add one in Agents → Accounts, or use a custom model with ${label} in Agents → Custom models (no paid ${label} account needed).`;
+    if (mine.length === 0) return `No ${label} account yet. Open Agents and press + Add account: sign in to a plan, or pick one of your own models (no paid account needed).`;
     const ready = this.ready().filter((a) => (a.engine || 'claude') === engineId);
     if (ready.length > 0) return '';
     const cooling = this.list().filter((a) => a.state === 'cooling');
@@ -204,6 +209,7 @@ export class AccountStack {
   async login(id: string): Promise<{ ok: boolean; url?: string; text: string }> {
     const a = this.get(id);
     if (!a) return { ok: false, text: 'Unknown account.' };
+    if (a.providerId) return { ok: true, text: 'This account uses your own model. There is no sign-in to do.' };
     fs.mkdirSync(a.configDir, { recursive: true });
     const def = engine(a.engine || 'claude');
     if (def.id === 'opencode') {
@@ -253,6 +259,9 @@ export class AccountStack {
   async test(id: string): Promise<{ ok: boolean; text: string }> {
     const a = this.get(id);
     if (!a) return { ok: false, text: 'Unknown account.' };
+    if (a.providerId) {
+      return { ok: true, text: 'This account has no sign-in to test. Press Test on the model in Custom models.' };
+    }
     const def = engine(a.engine || 'claude');
     if (isPhoneRuntime()) return { ok: false, text: PHONE_NO_SPAWN };
     return new Promise((resolve) => {

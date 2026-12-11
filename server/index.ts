@@ -11,7 +11,7 @@ import { hasGit, mergeBranch, worktreeAdd } from './git';
 import { Runner } from './runner';
 import { FLOCK_HOME, newId, now, providerHasKey, setProviderKey, Vault } from './vault';
 import { initStore, storeStats } from './store';
-import { detectEngines, ENGINES, installDir, isPhoneRuntime, findNpmCli, hasNpmBinary, runNpmInProcess, safeSpawn, safeSpawnSync } from './engines';
+import { CLAUDE_TERMUX_VERSION, detectEngines, ENGINES, installDir, isPhoneRuntime, isTermux, findNpmCli, hasNpmBinary, runNpmInProcess, safeSpawn, safeSpawnSync } from './engines';
 import { buildGraph, graphSummary, hasGraph, hasPython } from './graphify';
 import { skillForStyle, studioPrompt } from './studio';
 import { renderConfig, startCloudRender } from './render';
@@ -473,11 +473,16 @@ function emitChat(chat: Chat): void {
 app.get('/api/accounts', (_req, res) => res.json(vault.accounts.map((a) => ({ ...a, hasToken: Boolean(a.hasToken) }))));
 
 app.post('/api/accounts', (req, res) => {
+  const providerId = req.body?.providerId ? String(req.body.providerId) : null;
+  // Only bind a model this device knows, so an account never points at nothing.
+  const provider = providerId ? vault.providers.find((p) => p.id === providerId) : null;
+  if (providerId && !provider) return res.status(400).json({ error: 'That model is not saved on this device.' });
   const account = accounts.create({
     label: req.body?.label,
     plan: req.body?.plan,
     token: req.body?.token,
     engine: req.body?.engine,
+    providerId: provider ? provider.id : null,
   });
   res.json(account);
 });
@@ -542,9 +547,15 @@ app.post('/api/engines/:id/install', async (req, res) => {
         try { fs.rmSync(p, { recursive: true, force: true }); } catch { /* ignore */ }
       }
     }
+    // Termux cannot run the current Claude Code: Android has no glibc. Pin the
+    // last JavaScript release there, so the CLI starts instead of printing
+    // "claude native binary not installed".
+    const packages = id === 'claude' && isTermux()
+      ? [`@anthropic-ai/claude-code@${CLAUDE_TERMUX_VERSION}`]
+      : def.packages;
     const args = ['install', '--save', '--no-audit', '--no-fund', '--loglevel', 'http',
       ...(lightPhoneInstall ? ['--ignore-scripts', '--omit=optional'] : []),
-      ...def.packages];
+      ...packages];
 
     // Optional extras (Graphify). On a phone there is no Python and no
     // child_process, so we never spawn pip there.

@@ -81,11 +81,16 @@ echo "Building the app..."
 npm run build
 npm run build:desktop
 
-# Engines: install once, into the shared folder. Later starts skip this.
-if [ ! -x "$ENGINES/node_modules/.bin/claude" ] && ! command -v claude >/dev/null 2>&1; then
-  echo "Installing Claude Code into $ENGINES (one time)..."
-  (cd "$ENGINES" && npm install --save --no-audit --no-fund @anthropic-ai/claude-code)
+# Claude Code 2.1.113 and later is a glibc binary, and Android has no glibc.
+# 2.1.112 is the last release that is plain JavaScript, so pin it here.
+CLAUDE_VERSION="2.1.112"
+CLAUDE_HAVE=$(node -e "try{process.stdout.write(require('$ENGINES/node_modules/@anthropic-ai/claude-code/package.json').version)}catch(e){}" 2>/dev/null)
+if [ "$CLAUDE_HAVE" != "$CLAUDE_VERSION" ]; then
+  echo "Installing Claude Code $CLAUDE_VERSION (the last version that runs on Android)..."
+  (cd "$ENGINES" && npm install --save --no-audit --no-fund "@anthropic-ai/claude-code@$CLAUDE_VERSION")
 fi
+# An update would replace it with the glibc build, which cannot start here.
+export DISABLE_AUTOUPDATER=1
 
 export FLOCK_HOME="$HOME/.flock"
 export FLOCK_VAULT="$HOME/.flock/vault"
