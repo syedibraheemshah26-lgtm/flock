@@ -65,6 +65,7 @@ function EnginesTab({ onGoModels }: { onGoModels: () => void }) {
   const [installing, setInstalling] = useState('');
   const [confirmInstall, setConfirmInstall] = useState<string | null>(null);
   const [addingFor, setAddingFor] = useState<string | null>(null);
+  const [removeFor, setRemoveFor] = useState<string | null>(null);
   const [dlProgress, setDlProgress] = useState<number | null>(null);
   const [dlLabel, setDlLabel] = useState('');
 
@@ -82,6 +83,17 @@ function EnginesTab({ onGoModels }: { onGoModels: () => void }) {
       setMessage(providerId
         ? `Added ${account.label}. It is ready: this account runs on ${providerName(providerId)}. No sign-in needed.`
         : `Added ${account.label}. Press Sign in on that account.`);
+    } catch (err) {
+      setMessage(String(err));
+    }
+  };
+
+  const removeAccount = async (a: Account) => {
+    try {
+      await api.del(`/api/accounts/${a.id}`);
+      setRemoveFor(null);
+      ui.refresh();
+      setMessage(`Removed ${a.label}. Its config folder stays on disk.`);
     } catch (err) {
       setMessage(String(err));
     }
@@ -251,6 +263,14 @@ function EnginesTab({ onGoModels }: { onGoModels: () => void }) {
                   setMessage(`${a.label}: ${res.text}`);
                   ui.refresh();
                 }}>Test</button>
+                {removeFor === a.id ? (
+                  <>
+                    <button className="btn tiny danger" onClick={() => void removeAccount(a)}>Delete it</button>
+                    <button className="btn tiny" onClick={() => setRemoveFor(null)}>Keep</button>
+                  </>
+                ) : (
+                  <button className="btn tiny ghost" onClick={() => setRemoveFor(a.id)}>Remove</button>
+                )}
               </div>
             ))}
 
@@ -304,6 +324,7 @@ function AccountsPanel() {
   const [token, setToken] = useState('');
   const [message, setMessage] = useState('');
   const [tokenFor, setTokenFor] = useState<string | null>(null);
+  const [removeFor, setRemoveFor] = useState<string | null>(null);
   const [pasteValue, setPasteValue] = useState('');
   const [qrFor, setQrFor] = useState<string | null>(null);
 
@@ -419,11 +440,19 @@ function AccountsPanel() {
               await api.post('/api/accounts/reorder', { ids });
               ui.refresh();
             }}>↓</button>
-            <button className="btn tiny danger" onClick={async () => {
-              if (!window.confirm(`Remove ${account.label}? Its config dir stays on disk.`)) return;
-              await api.del(`/api/accounts/${account.id}`);
-              ui.refresh();
-            }}>Remove</button>
+            {removeFor === account.id ? (
+              <>
+                <button className="btn tiny danger" onClick={async () => {
+                  await api.del(`/api/accounts/${account.id}`);
+                  setRemoveFor(null);
+                  ui.refresh();
+                  setMessage(`Removed ${account.label}. Its config folder stays on disk.`);
+                }}>Delete it</button>
+                <button className="btn tiny" onClick={() => setRemoveFor(null)}>Keep</button>
+              </>
+            ) : (
+              <button className="btn tiny danger" onClick={() => setRemoveFor(account.id)}>Remove</button>
+            )}
           </div>
           {tokenFor === account.id ? (
             <div className="row">
@@ -502,6 +531,7 @@ function ProvidersPanel() {
         <b>To run this as an agent:</b> press <b>+ Add account</b> on an engine in the Engines tab and pick
         this model. That account needs no sign-in. You can also pick the model in a chat's model menu and
         Flock drives it directly with five tools (list, read, write, edit, run a command).
+        When you remove a model here, every account that used it loses the link and asks for a sign-in.
       </div>
 
       {ui.state.providers.map((p) => (
@@ -518,8 +548,9 @@ function ProvidersPanel() {
               setMessage(`${p.name}: ${res.ok ? 'answered' : 'failed'} · ${res.text}`);
             }}>Test</button>
             <button className="btn tiny danger" onClick={async () => {
-              await api.del(`/api/providers/${p.id}`);
+              const res = await api.del<{ ok: boolean; text: string }>(`/api/providers/${p.id}`);
               ui.refresh();
+              setMessage(res.text || `${p.name} removed.`);
             }}>Remove</button>
           </div>
           <div className="hint">{p.baseUrl}</div>

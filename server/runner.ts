@@ -557,9 +557,10 @@ export class Runner {
   ): Promise<{ ok: boolean; limit: boolean; error?: string; resetAt: number | null; usage: Usage; lines: number }> {
     const def = engine(cliEngine);
     // A custom provider is a real brain: never fall back to the fake demo
-    // turn just because no paid account exists. If the CLI binary is missing
-    // the spawn below fails with a clear "install it" message instead.
-    const hasProvider = !!this.providerFor(chat);
+    // turn just because no paid account exists. The provider can come from the
+    // chat or from the account that runs this turn. If the CLI binary is
+    // missing, the spawn below fails with a clear "install it" message.
+    const hasProvider = !!this.providerFor(chat) || !!this.accountProvider(account.id);
     const demo = forceDemo || process.env.FLOCK_RUNNER === 'demo'
       || (!hasProvider && (cliEngine === 'claude' ? !hasClaudeCli() && !engineFound('claude') : !engineFound(cliEngine)));
     if (!demo && def.parse !== 'claude') {

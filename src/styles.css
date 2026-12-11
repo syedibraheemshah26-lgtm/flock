@@ -1075,6 +1075,26 @@ html[data-ui='mint-light'] .badge.ok, html[data-ui='daylight'] .badge.ok { color
   .icon-btn { width: 34px; height: 34px; }
   .field input, .field select, .field textarea,
   .composer textarea, .url-bar input, .term-in input { font-size: 16px; }
+
+  /* A phone needs a real writing box, not a one line strip. */
+  .composer, .solo-chat .composer {
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+  .composer textarea {
+    min-height: 88px; max-height: 34dvh;
+    padding: 10px 12px 4px; line-height: 1.45;
+  }
+  /* Keep Send on the same row. The model name shortens instead. */
+  .composer-row { flex-wrap: nowrap; gap: 4px; padding: 5px 2px 2px; }
+  .composer-row .pill {
+    min-width: 0; min-height: 34px; padding: 6px 8px; font-size: 12.5px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .composer-row .pill[title="Send later"],
+  .composer-row .pill[title="Voice typing"] { display: none; }
+  .composer-row .btn { flex: 0 0 auto; min-height: 36px; }
+  .composer-row .grow { display: block; flex: 1 1 0; min-width: 0; }
+  .chips { gap: 4px; }
   .grid2 { grid-template-columns: 1fr; }
   .theme-grid { grid-template-columns: repeat(2, 1fr); }
 

@@ -11,8 +11,8 @@ import { hasGit, mergeBranch, worktreeAdd } from './git';
 import { Runner } from './runner';
 import { FLOCK_HOME, newId, now, providerHasKey, setProviderKey, Vault } from './vault';
 import { initStore, storeStats } from './store';
-import { CLAUDE_TERMUX_VERSION, detectEngines, ENGINES, installDir, isPhoneRuntime, isTermux, findNpmCli, hasNpmBinary, runNpmInProcess, safeSpawn, safeSpawnSync } from './engines';
-import { buildGraph, graphSummary, hasGraph, hasPython } from './graphify';
+import { CLAUDE_TERMUX_VERSION, detectEngines, ENGINES, installDir, isPhoneRuntime, isTermux, findNpmCli, hasNpmBinary, runNpmInProcess, safeSpawn } from './engines';
+import { buildGraph, ensureGraphify, graphSummary, hasGraph, hasPython } from './graphify';
 import { skillForStyle, studioPrompt } from './studio';
 import { renderConfig, startCloudRender } from './render';
 import { mountSync, syncOnce, syncSignIn, syncSignOut } from './sync';
@@ -557,42 +557,12 @@ app.post('/api/engines/:id/install', async (req, res) => {
       ...(lightPhoneInstall ? ['--ignore-scripts', '--omit=optional'] : []),
       ...packages];
 
-    // Optional extras (Graphify). On a phone there is no Python and no
-    // child_process, so we never spawn pip there.
+    // Optional extras (Graphify). Python and pip are installed when they are
+    // missing, so a fresh machine still gets the project map.
     const setupExtras = async (): Promise<string> => {
-      if (phone || !hasPython()) {
-        send('Python not found: skipping Graphify setup (optional).');
-        return `${def.label} is installed. Graphify skipped (no Python on this device).`;
-      }
       send('--- Setting up Graphify (project map) ---');
-      const pipBin = safeSpawnSync('pip3', ['--version'], { timeout: 3000 }).error ? 'pip' : 'pip3';
-      const ok = await new Promise<boolean>((resolve) => {
-        let child: any;
-        try {
-          child = safeSpawn(pipBin, ['install', '--quiet', 'graphifyy'], { cwd: dir, env: process.env });
-          if (!child) throw new Error('pip could not start');
-        } catch (e) {
-          send(`pip could not start: ${String(e)}`);
-          resolve(false);
-          return;
-        }
-        let out = '';
-        const keep = (chunk: Buffer) => {
-          const s2 = chunk.toString();
-          out = (out + s2).slice(-2000);
-          s2.split(/\r?\n/).forEach((l) => { if (l.trim()) send(l); });
-        };
-        try { child.stdout.on('data', keep); } catch { /* ignore */ }
-        try { child.stderr.on('data', keep); } catch { /* ignore */ }
-        child.on('error', (err: any) => { send(`pip could not start: ${String(err)}`); resolve(false); });
-        child.on('close', (code: number | null) => { resolve((code ?? 1) === 0); });
-      });
-      if (ok) {
-        send('Graphify is ready. You can build a project map from the Files panel.');
-        return `${def.label} and Graphify are installed.`;
-      }
-      send('Graphify install did not finish. You can install it by hand later: pip install graphifyy');
-      return `${def.label} is installed. Graphify was not set up (optional).`;
+      const extras = await ensureGraphify(dir, send);
+      return `${def.label} is installed. ${extras.text}`;
     };
 
     const okText = async (): Promise<void> => {
@@ -841,10 +811,33 @@ app.patch('/api/providers/:id', (req, res) => {
 });
 
 app.delete('/api/providers/:id', (req, res) => {
-  vault.providers = vault.providers.filter((p) => p.id !== req.params.id);
+  const id = req.params.id;
+  vault.providers = vault.providers.filter((p) => p.id !== id);
   vault.saveProviders();
-  for (const chat of vault.chats) if (chat.providerId === req.params.id) chat.providerId = null;
-  res.json({ ok: true });
+  // A model that is gone must not be left on a chat. Move that chat back to
+  // the normal account stack, so the next turn works.
+  for (const chat of vault.chats) {
+    if (chat.providerId !== id) continue;
+    chat.providerId = null;
+    if (chat.engine === 'openai') chat.engine = 'claude';
+    vault.saveChat(chat);
+  }
+  // An account that ran on this model loses its link. It needs a sign-in now,
+  // so it stops saying "ready" and failing with a confusing error.
+  let freed = 0;
+  for (const account of vault.accounts) {
+    if (account.providerId !== id) continue;
+    account.providerId = null;
+    account.plan = 'Free';
+    account.state = account.hasToken ? 'ready' : 'needs_login';
+    account.lastError = null;
+    freed += 1;
+  }
+  if (freed) vault.saveAccounts();
+  const text = freed
+    ? `Model removed. ${freed} account${freed === 1 ? '' : 's'} that used it now need${freed === 1 ? 's' : ''} a sign-in, or pick another model.`
+    : 'Model removed.';
+  res.json({ ok: true, text, freed });
   emit({ type: 'state' });
 });
 
