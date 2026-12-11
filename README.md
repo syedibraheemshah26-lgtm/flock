@@ -251,12 +251,16 @@ gets Flock, builds it, installs Claude Code once, and starts the app:
 
 ```bash
 pkg update -y && pkg install -y nodejs git
-corepack enable
 curl -fsSL https://raw.githubusercontent.com/syedibraheemshah26-lgtm/flock/main/scripts/termux-flock.sh -o ~/termux-flock.sh
 sh ~/termux-flock.sh
 ```
 
 Then open http://localhost:3000 in the phone browser.
+
+The script also sets up a short start. After the first run, close Termux
+and open it again, then just type `flock` and press Enter: it gets the
+newest code, builds it, and starts Flock. (It also downloads the newest
+copy of the script itself, so the script stays new.)
 
 - Engines live in `~/.flock/engines`. The script installs Claude Code there
   once; later starts skip it.

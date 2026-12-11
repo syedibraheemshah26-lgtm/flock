@@ -5,6 +5,16 @@
 # Run it:  sh scripts/termux-flock.sh
 set -eu
 
+# Keep this script itself new: get the newest copy, then restart with it.
+if [ "${FLOCK_UPDATED:-}" != "1" ] && [ -f "$HOME/termux-flock.sh" ] && command -v curl >/dev/null 2>&1; then
+  if curl -fsSL https://raw.githubusercontent.com/syedibraheemshah26-lgtm/flock/main/scripts/termux-flock.sh -o "$HOME/termux-flock.sh.new" 2>/dev/null; then
+    mv "$HOME/termux-flock.sh.new" "$HOME/termux-flock.sh"
+    export FLOCK_UPDATED=1
+    exec sh "$HOME/termux-flock.sh"
+  fi
+  rm -f "$HOME/termux-flock.sh.new"
+fi
+
 APP="$HOME/flock"
 ENGINES="$HOME/.flock/engines"
 mkdir -p "$APP" "$ENGINES"
@@ -12,32 +22,45 @@ if [ ! -f "$ENGINES/package.json" ]; then
   printf '{\n  "name": "flock-engines",\n  "private": true,\n  "version": "0.0.0"\n}\n' > "$ENGINES/package.json"
 fi
 
-# Node + npm. (Termux Node 26 has no corepack, so this script uses npm only.)
-if ! command -v node >/dev/null 2>&1; then
-  echo "Installing Node.js in Termux..."
-  pkg update -y && pkg install -y nodejs
+# Node + npm (npm comes with Node in Termux, so this script uses npm only).
+# Node must really run, not just exist: an old C++ library can stop it with
+# a "cannot locate symbol" error. If so, update the library and Node together.
+if ! node --version >/dev/null 2>&1; then
+  echo "Fixing Node in Termux (updates its libraries)..."
+  pkg upgrade -y libc++ nodejs npm >/dev/null 2>&1 || true
+  pkg install -y libc++ nodejs npm >/dev/null 2>&1 || true
+fi
+if ! node --version >/dev/null 2>&1; then
+  echo "Node still does not run. Run this by hand, then start again:"
+  echo "  pkg upgrade -y libc++ nodejs npm"
+  exit 1
 fi
 
-# The 'flock' shortcut: later you just type flock and it starts (same script).
-PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
-if [ ! -f "$PREFIX/bin/flock" ]; then
-  cat > "$PREFIX/bin/flock" <<'EOF'
-#!/data/data/com.termux/files/usr/bin/sh
-exec sh "$HOME/termux-flock.sh"
-EOF
-  chmod +x "$PREFIX/bin/flock"
+# Short start: type flock and it runs this script. Termux already has a
+# system program called flock, so this is a shell shortcut, not a new file.
+rc_file="$HOME/.bashrc"; [ -f "$rc_file" ] || rc_file="$HOME/.zshrc"; [ -f "$rc_file" ] || rc_file="$HOME/.profile"
+if ! grep -q "flock() {" "$rc_file" 2>/dev/null; then
+  printf '\nflock() { sh "$HOME/termux-flock.sh"; }\n' >> "$rc_file"
 fi
 
-# App code: reuse a clone if it is there, else clone it.
-if [ ! -f "$APP/package.json" ]; then
+# App code: get the newest code on every start, then build it.
+if [ -d "$APP/.git" ]; then
+  echo "Getting the newest Flock..."
+  git -C "$APP" pull --ff-only || echo "Could not update Flock. Using the copy on this phone."
+elif [ -f "$APP/package.json" ]; then
+  echo "Getting the newest Flock..."
+  rm -rf "$APP"
+  git clone --depth 1 https://github.com/syedibraheemshah26-lgtm/flock.git "$APP"
+else
   echo "Getting Flock..."
   rm -rf "$APP"
   git clone --depth 1 https://github.com/syedibraheemshah26-lgtm/flock.git "$APP"
 fi
 cd "$APP"
-if [ ! -d node_modules ]; then
-  echo "Installing app packages (one time)..."
+if [ ! -f node_modules/.flock-stamp ] || [ package-lock.json -nt node_modules/.flock-stamp ]; then
+  echo "Installing app packages..."
   npm install
+  touch node_modules/.flock-stamp
 fi
 echo "Building the app..."
 npm run build
