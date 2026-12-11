@@ -40,10 +40,23 @@ fi
 
 # Short start: type flock and it runs this script. Termux already has a
 # system program called flock, so this is a shell shortcut, not a new file.
-rc_file="$HOME/.bashrc"; [ -f "$rc_file" ] || rc_file="$HOME/.zshrc"; [ -f "$rc_file" ] || rc_file="$HOME/.profile"
-if ! grep -q "flock() {" "$rc_file" 2>/dev/null; then
-  printf '\nflock() { sh "$HOME/termux-flock.sh"; }\n' >> "$rc_file"
+# It goes into every shell start file: Termux may start bash as a login
+# shell (reads .bash_profile), as a normal shell (reads .bashrc), or zsh.
+SHORTCUT='flock() { sh "$HOME/termux-flock.sh"; }'
+for rc_file in "$HOME/.bashrc" "$HOME/.bash_profile" "$HOME/.zshrc" "$HOME/.profile"; do
+  case "$rc_file" in
+    *.zshrc) [ -f "$rc_file" ] || continue ;;
+  esac
+  [ -f "$rc_file" ] || : > "$rc_file"
+  if ! grep -q "flock() {" "$rc_file" 2>/dev/null; then
+    printf '\n%s\n' "$SHORTCUT" >> "$rc_file"
+  fi
+done
+# A login shell reads .bash_profile, not .bashrc. Make it load .bashrc too.
+if [ -f "$HOME/.bashrc" ] && ! grep -q '\.bashrc' "$HOME/.bash_profile" 2>/dev/null; then
+  printf '\n[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n' >> "$HOME/.bash_profile"
 fi
+echo "Shortcut saved. Close Termux completely, open it again, then type: flock"
 
 # App code: get the newest code on every start, then build it.
 if [ -d "$APP/.git" ]; then
