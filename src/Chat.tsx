@@ -334,7 +334,7 @@ export function ChatPanel({ chatId, full = false }: { chatId: string; full?: boo
               {ui.state.providers.length === 0 ? (
                 <button className="menu-item" onClick={() => { ui.openPanel('providers'); setPopover(null); }}>Add an OpenAI-compatible model…</button>
               ) : null}
-              <div className="hint" style={{ padding: '4px 8px' }}>On the engine picked above, or on its own:</div>
+              <div className="hint" style={{ padding: '4px 8px' }}>On {chat.engine !== 'openai' && chat.engine !== 'demo' ? ENGINE_LABEL[chat.engine] : 'Claude Code'} (no paid account needed) or on its own:</div>
               {ui.state.providers.map((p) => (
                 <button
                   key={p.id}

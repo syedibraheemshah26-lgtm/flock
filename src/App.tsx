@@ -349,12 +349,13 @@ export function App() {
             <div className="modal-body">
               <div className="hint">A new version of Flock is ready{updateInfo.version ? ` (${updateInfo.version})` : ''}. Update now? The app restarts after install. Your projects and sign-in stay on this phone.</div>
               {updBusy ? (
-                <div style={{ marginTop: 10 }}>
-                  <div style={{ height: 8, background: 'var(--line)', borderRadius: 4, overflow: 'hidden' }}>
-                    <div style={{ height: '100%', width: `${updProgress !== null && updProgress >= 0 ? updProgress : 0}%`, background: 'var(--ok)', transition: 'width .3s' }} />
+                <div className="progress-row">
+                  <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={updProgress !== null && updProgress >= 0 ? updProgress : undefined} aria-label="Update download progress">
+                    <div className={`progress-fill${updProgress !== null && updProgress >= 0 ? '' : ' indeterminate'}`} style={updProgress !== null && updProgress >= 0 ? { width: `${updProgress}%` } : undefined} />
                   </div>
-                  <div className="hint" style={{ marginTop: 6 }}>
-                    {updProgress !== null && updProgress >= 0 ? `${updProgress}%` : 'Downloading…'}
+                  <div className="progress-label">
+                    <span>{updProgress !== null && updProgress >= 0 ? `Downloading update… ${updProgress}%` : 'Downloading update…'}</span>
+                    <span className="hint">Keep the app open</span>
                   </div>
                 </div>
               ) : null}

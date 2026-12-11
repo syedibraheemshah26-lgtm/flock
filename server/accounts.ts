@@ -142,7 +142,7 @@ export class AccountStack {
   diagnose(chat: Chat, engineId: CliEngineId = 'claude'): string {
     const mine = this.forEngine(engineId);
     const label = engine(engineId).label;
-    if (mine.length === 0) return `No ${label} account yet. Add one in Agents → Accounts.`;
+    if (mine.length === 0) return `No ${label} account yet. Add one in Agents → Accounts, or use a custom model with ${label} in Agents → Custom models (no paid ${label} account needed).`;
     const ready = this.ready().filter((a) => (a.engine || 'claude') === engineId);
     if (ready.length > 0) return '';
     const cooling = this.list().filter((a) => a.state === 'cooling');

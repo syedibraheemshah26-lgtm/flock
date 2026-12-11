@@ -55,10 +55,12 @@ export function providerEnv(engine: CliEngineId, provider: TurnProvider, apiKey:
   if (engine === 'claude') {
     env.ANTHROPIC_BASE_URL = provider.baseUrl;
     env.ANTHROPIC_AUTH_TOKEN = apiKey || '';
+    env.ANTHROPIC_API_KEY = apiKey || '';
     env.ANTHROPIC_MODEL = provider.model;
     env.ANTHROPIC_SMALL_FAST_MODEL = provider.model;
     env.ANTHROPIC_DEFAULT_SONNET_MODEL = provider.model;
     env.ANTHROPIC_DEFAULT_OPUS_MODEL = provider.model;
+    env.ANTHROPIC_DEFAULT_HAIKU_MODEL = provider.model;
   }
   return env;
 }

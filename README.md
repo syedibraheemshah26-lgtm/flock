@@ -244,6 +244,33 @@ Away from home, use a tunnel such as `cloudflared tunnel --url http://127.0.0.1:
 and open the tunnel address on the phone. Turn phone access off again when you are
 done. The app is also installable from any browser address it is served on.
 
+### Termux: test engines on the phone first
+
+No APK reinstall is needed to test an engine install. One script in the repo
+gets Flock, builds it, installs Claude Code once, and starts the app:
+
+```bash
+pkg update -y && pkg install -y nodejs git
+corepack enable
+curl -fsSL https://raw.githubusercontent.com/syedibraheemshah26-lgtm/flock/main/scripts/termux-flock.sh -o ~/termux-flock.sh
+sh ~/termux-flock.sh
+```
+
+Then open http://localhost:3000 in the phone browser.
+
+- Engines live in `~/.flock/engines`. The script installs Claude Code there
+  once; later starts skip it.
+- The downloaded app cannot read Termux home (Android sandbox). It checks
+  its own `<app files>/.flock/engines` and the shared `/sdcard/Flock/engines`
+  folder, so an engine there is detected after an app update too.
+- The app data lives in `~/.flock` (`FLOCK_HOME`), in `~/.flock/vault`
+  (`FLOCK_VAULT`), set by the script.
+- To test the install button in the UI instead, remove the engine first:
+  `rm -rf ~/.flock/engines/node_modules` and start the script again.
+- In Termux the real Claude Code runs, so a custom model on Claude Code
+  works there. In the downloaded app the engine binary cannot run (no
+  subprocess support); the app still detects the install.
+
 ## Cloud: a landing page, and sync only
 
 The cloud does not run the app and never runs an agent. It shows one landing
@@ -277,6 +304,7 @@ bot host now serves the landing page and sync only.
 | `FLOCK_STORE` | `sqlite` mirrors every write into a SQLite database |
 | `FLOCK_PASSWORD` | Cloud gate: a password before anything opens |
 | `FLOCK_REMOTE=1` | Every API and WebSocket call needs the remote token |
+| `FLOCK_RUNTIME_DIR` | Fixed shared folder for engines (Termux: `~/.flock/engines`); survives app updates |
 | `FLOCK_DEMO_LIMIT` | Demo mode: this account label reports a usage limit |
 
 ## Shortcuts

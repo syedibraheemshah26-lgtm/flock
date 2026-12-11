@@ -54,9 +54,29 @@ export interface CliEngine {
 
 const HOME = process.env.FLOCK_HOME || path.join(os.homedir(), '.flock');
 
-/** Where engine packages get installed. On a phone this is the app's own folder; on a desktop it is the project folder. */
+/**
+ * Where engine packages get installed and found. The fixed shared folder wins:
+ * FLOCK_RUNTIME_DIR (Termux sets $HOME/.flock/engines; the phone app sets
+ * <app files>/.flock/engines). It survives cwd changes and app updates, so an
+ * engine installed once is detected on every later start, in Termux and in
+ * the downloaded app alike.
+ */
 export function installDir(): string {
-  return process.env.FLOCK_INSTALL_DIR || process.cwd();
+  return process.env.FLOCK_RUNTIME_DIR || process.env.FLOCK_INSTALL_DIR || process.cwd();
+}
+
+/** Every folder that may hold installed engines, best first. */
+export function runtimeDirs(): string[] {
+  const dirs = [
+    process.env.FLOCK_RUNTIME_DIR,
+    path.join(HOME, 'engines'),
+    process.env.FLOCK_INSTALL_DIR,
+    process.cwd(),
+    process.env.FLOCK_HOME ? path.join(process.env.FLOCK_HOME, 'engines') : '',
+    process.env.PREFIX ? path.join(process.env.PREFIX, 'lib', 'node_modules') : '',
+    '/sdcard/Flock/engines',
+  ].filter(Boolean) as string[];
+  return [...new Set(dirs)];
 }
 
 /**
@@ -98,32 +118,35 @@ const ENGINE_PACKAGES: Record<CliEngineId, string> = {
   deepseek: '@deepseek-ai/dsh',
 };
 
-/** The locally installed CLI path inside the app folder, or null. */
+/** The locally installed CLI path in any runtime folder, or null. */
 export function localEngineBin(id: CliEngineId): string | null {
   const name = id === 'claude' ? 'claude' : id === 'codex' ? 'codex' : id === 'deepseek' ? 'dsh' : 'opencode';
-  const local = path.join(installDir(), 'node_modules', '.bin', name);
-  try { return fs.existsSync(local) ? local : null; } catch { return null; }
+  for (const dir of runtimeDirs()) {
+    const local = path.join(dir, 'node_modules', '.bin', name);
+    try { if (fs.existsSync(local)) return local; } catch { /* ignore */ }
+  }
+  return null;
 }
 
 /** Version of a locally installed engine, read from its package.json (no spawn). */
 function localEngineVersion(id: CliEngineId): string {
-  try {
-    const pkg = path.join(installDir(), 'node_modules', ...ENGINE_PACKAGES[id].split('/'), 'package.json');
-    const data = JSON.parse(fs.readFileSync(pkg, 'utf8')) as { version?: string };
-    return data.version || '';
-  } catch { return ''; }
+  for (const dir of runtimeDirs()) {
+    try {
+      const pkg = path.join(dir, 'node_modules', ...ENGINE_PACKAGES[id].split('/'), 'package.json');
+      const data = JSON.parse(fs.readFileSync(pkg, 'utf8')) as { version?: string };
+      if (data.version) return data.version;
+    } catch { /* try the next folder */ }
+  }
+  return '';
 }
 
-/** Find a CLI: FLOCK_<NAME>_BIN, then the project, then the PATH. */
+/** Find a CLI: FLOCK_<NAME>_BIN, then any runtime folder, then the PATH name. */
 export function engineBin(id: CliEngineId): string {
   const custom = process.env[`FLOCK_${id.toUpperCase()}_BIN`];
   if (custom) return custom;
-  const names = id === 'claude' ? ['claude'] : id === 'codex' ? ['codex'] : id === 'deepseek' ? ['dsh'] : ['opencode'];
-  for (const name of names) {
-    const local = path.join(installDir(), 'node_modules', '.bin', name);
-    if (fs.existsSync(local)) return local;
-  }
-  return names[0];
+  const local = localEngineBin(id);
+  if (local) return local;
+  return id === 'claude' ? 'claude' : id === 'codex' ? 'codex' : id === 'deepseek' ? 'dsh' : 'opencode';
 }
 
 /**
@@ -150,7 +173,7 @@ export const ENGINES: Record<CliEngineId, CliEngine> = {
     label: 'Claude Code',
     command: 'claude',
     install: 'npm install -g @anthropic-ai/claude-code',
-    free: 'Your Claude plan, with a 5-hour window per account',
+    free: 'Claude plan with a 5-hour window per account — or your own custom model, no paid account needed',
     configDir: (dir) => path.join(dir, 'claude'),
     env: (configDir, token) => {
       const env: NodeJS.ProcessEnv = { ...process.env, CLAUDE_CONFIG_DIR: configDir };
@@ -288,7 +311,12 @@ function versionOf(bin: string): string {
   try {
     const out = safeSpawnSync(bin, ['--version'], { timeout: 4000, encoding: 'utf8' });
     if (out.error) return '';
-    return String(out.stdout || out.stderr || '').trim().split('\n')[0].slice(0, 40);
+    const first = String(out.stdout || out.stderr || '').trim().split('\n')[0] || '';
+    // A real --version line is short text ("2.1.341 (Claude Code)"). Some CLIs
+    // print a whole JSON event instead; never show that in the UI badge.
+    if (first.startsWith('{') || first.startsWith('[')) return 'installed';
+    if (!first) return '';
+    return first.slice(0, 40);
   } catch {
     return '';
   }
@@ -302,9 +330,12 @@ export function detectEngines(force = false): EngineInfo[] {
   const list = ENGINE_ORDER.map((id) => {
     const e = ENGINES[id];
     const bin = engineBin(id);
-    const localVersion = phone ? localEngineVersion(id) : '';
-    const version = phone ? localVersion : versionOf(bin);
-    const found = phone ? Boolean(localEngineBin(id)) : Boolean(version);
+    // An engine counts as installed when its files sit in the shared folder,
+    // even when --version cannot run (phone) or answers nothing. This is
+    // what makes a Termux install show up in the downloaded app later.
+    const localVersion = localEngineVersion(id);
+    const version = phone ? localVersion : versionOf(bin) || localVersion;
+    const found = phone ? Boolean(localEngineBin(id) || localVersion) : Boolean(version || localEngineBin(id));
     return {
       id,
       label: e.label,
@@ -327,10 +358,15 @@ export function engineFound(id: CliEngineId): boolean {
 }
 
 export function findNpmCli(): string | null {
+  const prefix = process.env.PREFIX || '';
   const candidates = [
     process.env.FLOCK_NPM_CLI,
+    process.env.FLOCK_INSTALL_DIR ? path.join(process.env.FLOCK_INSTALL_DIR, 'npm', 'bin', 'npm-cli.js') : '',
     path.join(installDir(), 'npm', 'bin', 'npm-cli.js'),
     path.join(installDir(), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    path.join(process.cwd(), 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    prefix ? path.join(prefix, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js') : '',
+    '/data/data/com.termux/files/usr/lib/node_modules/npm/bin/npm-cli.js',
     '/usr/local/lib/node_modules/npm/bin/npm-cli.js',
     '/usr/lib/node_modules/npm/bin/npm-cli.js',
   ].filter(Boolean) as string[];

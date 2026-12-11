@@ -391,8 +391,16 @@ app.patch('/api/chats/:id', (req, res) => {
     // Picking "Custom model" itself means the provider drives the chat directly.
     if (chat.engine === 'openai') chat.providerId = chat.providerId || vault.providers[0]?.id || null;
     if (chat.engine === 'demo') chat.providerId = null;
-    const want = chat.engine === 'codex' ? 'gpt-5-codex' : chat.engine === 'opencode' ? '' : chat.engine === 'claude' ? 'sonnet' : chat.model;
-    if (chat.engine === 'codex' || chat.engine === 'opencode' || chat.engine === 'claude') chat.model = want;
+    // With a custom provider the provider's own model wins; never reset it
+    // back to the engine's paid-account default model.
+    if (!chat.providerId) {
+      const want = chat.engine === 'codex' ? 'gpt-5-codex' : chat.engine === 'opencode' ? '' : chat.engine === 'claude' ? 'sonnet' : chat.model;
+      if (chat.engine === 'codex' || chat.engine === 'opencode' || chat.engine === 'claude') chat.model = want;
+    }
+  }
+  if (body.providerId && (!chat.engine || chat.engine === 'openai' || chat.engine === 'demo')) {
+    chat.engine = 'claude';
+    chat.agent = 'claude';
   }
   if (body.ownCopy === true && !chat.ownCopy) {
     const updated = applyOwnCopy(chat);

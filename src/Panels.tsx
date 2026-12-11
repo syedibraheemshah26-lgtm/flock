@@ -64,6 +64,8 @@ function EnginesTab() {
   const [message, setMessage] = useState('');
   const [installing, setInstalling] = useState('');
   const [confirmInstall, setConfirmInstall] = useState<string | null>(null);
+  const [dlProgress, setDlProgress] = useState<number | null>(null);
+  const [dlLabel, setDlLabel] = useState('');
 
   const addAccount = async (engine: string) => {
     const account = await api.post<Account>('/api/accounts', { engine });
@@ -74,6 +76,8 @@ function EnginesTab() {
   const runInstall = async (e: { id: string; label: string }) => {
     setConfirmInstall(null);
     setInstalling(e.id);
+    setDlProgress(null);
+    setDlLabel(`Downloading ${e.label}`);
     setMessage(`Installing ${e.label}... This can take a minute. Keep the app open.`);
     const lines: string[] = [];
     try {
@@ -95,6 +99,16 @@ function EnginesTab() {
         } else {
           lines.push(line);
           setMessage(lines.slice(-12).join('\n'));
+          // npm --loglevel http prints "GET 200 .../pkg.tgz 12345 ms (cache skip)".
+          const m = /\((cache skip|cache hit|cache miss)\)/.test(line) ? line.match(/(\d+)\s*ms/) : null;
+          if (m) {
+            setDlProgress((p) => Math.min(92, (p ?? 4) + 9));
+            const pkg = line.match(/\/([^/\s]+)\.tgz/)?.[1];
+            setDlLabel(pkg ? `Downloaded ${pkg.replace(/[-.]tgz.*$/, '')}` : `Downloading ${e.label}`);
+          } else if (/added \d+ package/.test(line)) {
+            setDlProgress(96);
+            setDlLabel('Finishing install');
+          }
         }
       };
       while (true) {
@@ -113,6 +127,8 @@ function EnginesTab() {
       setMessage(`Install did not finish: ${String(err)}. The app is still open. Try again, or install on the desktop app.`);
     } finally {
       setInstalling('');
+      setDlProgress(null);
+      setDlLabel('');
     }
   };
 
@@ -129,6 +145,28 @@ function EnginesTab() {
         Pick an agent program, install it once, then add an account and sign in.
         When one account runs out of its limit, the next ready one carries on.
       </div>
+      <div className="panel-card engine-custom-note">
+        <b>No paid Claude account? Use your own model.</b>
+        <span className="hint">
+          Add a custom model in the <b>Custom models</b> tab (your pooled gateway, OpenRouter, Ollama…),
+          install Claude Code below, then in any chat pick <b>Claude Code + your model</b> in the model menu.
+          Claude Code then talks to your endpoint — no Claude subscription needed.
+        </span>
+      </div>
+      {state.providers.length ? (
+        <div className="hint">Your custom models: {state.providers.map((p) => p.name).join(', ')}. Pick one in a chat's model menu to run it on Claude Code.</div>
+      ) : null}
+      {installing ? (
+        <div className="progress-row">
+          <div className="progress" role="progressbar" aria-label={`${state.engines.find((x) => x.id === installing)?.label || 'Install'} download progress`}>
+            <div className={`progress-fill${dlProgress !== null ? '' : ' indeterminate'}`} style={dlProgress !== null ? { width: `${dlProgress}%` } : undefined} />
+          </div>
+          <div className="progress-label">
+            <span>{dlLabel || 'Downloading…'}{dlProgress !== null ? ` · ${dlProgress}%` : ''}</span>
+            <span className="hint">Keep the app open</span>
+          </div>
+        </div>
+      ) : null}
       {message ? <pre className="install-log">{message}</pre> : null}
       {state.engines.map((e) => {
         const mine = state.accounts.filter((a) => (a.engine || 'claude') === e.id);
@@ -380,9 +418,10 @@ function ProvidersPanel() {
       <div className="hint">
         Any endpoint with your own address and key works here: OpenRouter, Groq, Together,
         LM Studio, Ollama (<code>http://localhost:11434/v1</code>), vLLM or your own pooled gateway.
-        You can run it two ways. Pick the model on its own in a chat, and Flock drives it directly with
-        five tools (list, read, write, edit, run a command). Or pick an engine first, then pick this model:
-        the engine keeps its own tools and talks to your endpoint.
+        <b>Best way with Claude Code:</b> install Claude Code in the Engines tab, then in a chat open the
+        model menu, pick <b>Claude Code</b>, then pick this model. Claude Code keeps its tools and talks
+        to your endpoint — no paid Claude account needed. You can also pick the model on its own and
+        Flock drives it directly with five tools (list, read, write, edit, run a command).
       </div>
 
       {ui.state.providers.map((p) => (

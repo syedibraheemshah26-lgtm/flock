@@ -226,7 +226,10 @@ export class Runner {
     const brain = this.providerFor(chat);
     const brainCandidate: Account = brain ? { ...demoCandidate, id: 'provider', label: brain.name, engine: cliEngine, configDir: path.join(this.vault.root, 'provider-homes', cliEngine) } : demoCandidate;
     const stack = forceDemo ? [] : this.accounts.candidates(chat, cliEngine);
-    const candidates: Account[] = forceDemo ? [demoCandidate] : stack.length ? stack : brain ? [brainCandidate] : stack;
+    // With a custom provider the provider is the only candidate: a paid
+    // account must never silently take over (and never get marked limited
+    // or needs-login for the provider's errors).
+    const candidates: Account[] = forceDemo ? [demoCandidate] : brain ? [brainCandidate] : stack;
     if (candidates.length === 0) {
       const why = this.accounts.diagnose(chat, cliEngine);
       const msg: ChatMessage = { id: newId('msg'), role: 'system', text: why, at: now(), status: 'error' };
@@ -280,12 +283,12 @@ export class Runner {
         this.streams.delete(`${chat.id}:${message.id}`);
         message.status = 'limit';
         message.error = result.error || 'Usage limit reached.';
-        this.accounts.markLimited(account, message.error, result.resetAt);
+        if (!brain) this.accounts.markLimited(account, message.error, result.resetAt);
         chat.accountId = account.id;
         this.vault.saveChat(chat);
         this.emitChat(chat);
 
-        const next = this.accounts.candidates(chat, cliEngine).filter((a) => a.id !== account.id);
+        const next = brain ? [] : this.accounts.candidates(chat, cliEngine).filter((a) => a.id !== account.id);
         if (!chat.autoSwitch || next.length === 0) {
           chat.status = 'idle';
           chat.lastError = next.length === 0 ? this.accounts.diagnose(chat, cliEngine) : 'Limit reached and auto-switch is off.';
@@ -314,7 +317,7 @@ export class Runner {
         message.accountLabel = account.label;
         chat.accountId = account.id;
         gotReply = true;
-        this.accounts.markUsed(account, result.usage);
+        if (!brain) this.accounts.markUsed(account, result.usage);
         this.vault.bumpStats(result.usage, result.lines);
         this.vault.saveChat(chat);
         this.emitChat(chat);
@@ -325,7 +328,9 @@ export class Runner {
       message.status = 'error';
       message.error = result.error || 'The agent stopped with an error.';
       chat.lastError = message.error;
-      if (/not logged in|invalid api key|unauthori[sz]ed|please run \/login|oauth/i.test(message.error)) {
+      // A provider turn has no paid account to blame: a bad provider key is
+      // fixed in Custom models, not by marking an account needs-login.
+      if (!brain && /not logged in|invalid api key|unauthori[sz]ed|please run \/login|oauth/i.test(message.error)) {
         this.accounts.markNeedsLogin(account, message.error);
       }
       chat.status = 'idle';
@@ -536,8 +541,12 @@ export class Runner {
     forceDemo = false,
   ): Promise<{ ok: boolean; limit: boolean; error?: string; resetAt: number | null; usage: Usage; lines: number }> {
     const def = engine(cliEngine);
+    // A custom provider is a real brain: never fall back to the fake demo
+    // turn just because no paid account exists. If the CLI binary is missing
+    // the spawn below fails with a clear "install it" message instead.
+    const hasProvider = !!this.providerFor(chat);
     const demo = forceDemo || process.env.FLOCK_RUNNER === 'demo'
-      || (cliEngine === 'claude' ? !hasClaudeCli() && !engineFound('claude') : !engineFound(cliEngine));
+      || (!hasProvider && (cliEngine === 'claude' ? !hasClaudeCli() && !engineFound('claude') : !engineFound(cliEngine)));
     if (!demo && def.parse !== 'claude') {
       return this.execCliTurn(chat, def, account, prompt, message, workdir);
     }
@@ -709,7 +718,10 @@ export class Runner {
 
       child.on('error', (err) => {
         this.runs.delete(chat.id);
-        resolve({ ok: false, limit: false, error: `Could not start Claude: ${err.message}`, resetAt: null, usage, lines });
+        const hint = provider
+          ? `Claude Code is not installed yet, so your custom model has nothing to run on. Install Claude Code in Agents, then try again. (${err.message})`
+          : `Could not start Claude: ${err.message}`;
+        resolve({ ok: false, limit: false, error: hint, resetAt: null, usage, lines });
       });
 
       child.stdin.write(prompt);
