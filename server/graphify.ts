@@ -118,14 +118,12 @@ export async function ensureGraphify(
   folder: string,
   onLine: (line: string) => void = () => {},
 ): Promise<{ ok: boolean; text: string }> {
-  if (isPhoneRuntime()) {
-    return { ok: false, text: 'The project map needs Python. The phone app cannot run it, so the map is skipped.' };
-  }
-  // Termux has no ready-made packages for Graphify. Building them on a phone
-  // takes a long time and often fails, so the phone skips the map.
-  if (isTermux() || (process.env.PREFIX || '').includes('com.termux')) {
-    onLine('The project map needs a desktop computer. The phone skips it.');
-    return { ok: true, text: 'The project map needs a desktop computer, so the phone skips it. Everything else works.' };
+  // The phone gets Flock's own map (server/projectmap.ts). That map is plain
+  // Node, so it needs no Python and no Graphify. Graphify is the extra tool for
+  // the desktop, where Python is easy to install.
+  if (isPhoneRuntime() || isTermux() || (process.env.PREFIX || '').includes('com.termux')) {
+    onLine('The phone uses the map Flock builds itself. No extra tool is needed.');
+    return { ok: true, text: 'The phone uses the project map Flock builds itself, so no extra tool is needed. Everything else works.' };
   }
   let python = pythonBin();
   if (!python) {

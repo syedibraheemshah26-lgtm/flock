@@ -571,7 +571,7 @@ app.post('/api/engines/:id/install', async (req, res) => {
     // Optional extras (Graphify). Python and pip are installed when they are
     // missing, so a fresh machine still gets the project map.
     const setupExtras = async (): Promise<string> => {
-      send('--- Setting up Graphify (project map) ---');
+      send('--- Setting up the project map ---');
       const extras = await ensureGraphify(dir, send);
       return `${def.label} is installed. ${extras.text}`;
     };
