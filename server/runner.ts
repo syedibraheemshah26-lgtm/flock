@@ -13,6 +13,7 @@ import { runOpenAiTurn } from './openai';
 import { engine, engineBin, engineFound, isPhoneRuntime, PHONE_NO_SPAWN, safeSpawn, type CliEngine } from './engines';
 import { extractHtml } from './studio';
 import { graphSummary } from './graphify';
+import { mapPrompt } from './projectmap';
 import type { CliEngineId } from '../shared/types';
 
 interface TurnRun {
@@ -254,7 +255,7 @@ export class Runner {
       return;
     }
 
-    let prompt = this.buildPrompt(chat, text, files);
+    let prompt = await this.buildPrompt(chat, text, files);
     let switchedFrom: string | null = null;
     let gotReply = false;
 
@@ -405,7 +406,7 @@ export class Runner {
       model: provider.model,
       workdir,
       permission: chat.permission,
-      prompt: this.buildPrompt(chat, text, files),
+      prompt: await this.buildPrompt(chat, text, files),
       history,
       maxSteps: chat.maxSteps,
       onText: (chunk) => {
@@ -459,7 +460,7 @@ export class Runner {
     return chat.messages.filter((m) => m.role === 'assistant' && m.status === 'done').length;
   }
 
-  private buildPrompt(chat: Chat, text: string, files: string[]): string {
+  private async buildPrompt(chat: Chat, text: string, files: string[]): Promise<string> {
     const bits: string[] = [];
     if (chat.isConductor) bits.push(conductorBrief(this.vault, chat));
     for (const skill of chat.skills) {
@@ -467,6 +468,13 @@ export class Runner {
       if (body) bits.push(`# Skill: ${skill}\n\n${body}`);
     }
     const project = this.vault.project(chat.projectId);
+    // The map is small and local, so the agent can find a file without
+    // reading many others. The first turn gets the whole map. Later turns
+    // only get its path, because the agent already saw it.
+    if (project?.folder) {
+      const section = await mapPrompt(project.folder, this.countDoneTurns(chat) === 0);
+      if (section) bits.push(section);
+    }
     const summary = project?.folder ? graphSummary(project.folder) : null;
     if (summary) {
       bits.push([

@@ -13,6 +13,7 @@ import { FLOCK_HOME, newId, now, providerHasKey, setProviderKey, Vault } from '.
 import { initStore, storeStats } from './store';
 import { CLAUDE_TERMUX_VERSION, detectEngines, ENGINES, installDir, isPhoneRuntime, isTermux, findNpmCli, hasNpmBinary, runNpmInProcess, safeSpawn } from './engines';
 import { buildGraph, ensureGraphify, graphSummary, hasGraph, hasPython } from './graphify';
+import { buildProjectMap } from './projectmap';
 import { skillForStyle, studioPrompt } from './studio';
 import { renderConfig, startCloudRender } from './render';
 import { mountSync, syncOnce, syncSignIn, syncSignOut } from './sync';
@@ -308,13 +309,10 @@ app.get('/api/projects/:id/graph', (req, res) => {
 app.post('/api/projects/:id/build-map', async (req, res) => {
   const project = vault.project(req.params.id);
   if (!project) return res.status(404).json({ ok: false, text: 'not found' });
-  if (isTermux() || (process.env.PREFIX || '').includes('com.termux')) {
-    return res.json({ ok: false, text: 'The project map needs a desktop computer, so the phone skips it.' });
-  }
-  if (!hasPython()) return res.json({ ok: false, text: 'Python is not installed on this device, so the project map is skipped.' });
-  const result = await buildGraph(project.folder);
-  res.json(result);
+  // Flock's own map needs no Python, so it works on a phone and on a desktop.
+  const map = buildProjectMap(project.folder);
   emit({ type: 'state' });
+  res.json({ ok: map.ok, text: map.text });
 });
 
 app.get('/api/projects/:id/files', (req, res) => {

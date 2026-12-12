@@ -9,3 +9,4 @@ shots/
 dist-server/
 release/
 graphify-out/
+.flock/
