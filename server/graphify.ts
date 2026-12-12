@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { isPhoneRuntime, safeSpawn, safeSpawnSync } from './engines';
+import { isPhoneRuntime, isTermux, safeSpawn, safeSpawnSync } from './engines';
 
 export interface GraphSummary {
   path: string;
@@ -57,10 +57,14 @@ export function graphSummary(folder: string): GraphSummary | null {
 export function pythonBin(): string | null {
   // Phones have no child_process, so spawning Python can kill the app.
   if (isPhoneRuntime()) return null;
-  for (const bin of ['python3', 'python']) {
+  const prefix = process.env.PREFIX || '';
+  const bins = ['python3', 'python'];
+  // Termux keeps Python in its own prefix. Name it fully in case PATH is short.
+  if (prefix) bins.unshift(path.join(prefix, 'bin', 'python3'), path.join(prefix, 'bin', 'python'));
+  for (const bin of bins) {
     try {
-      const out = safeSpawnSync(bin, ['--version'], { timeout: 3000, encoding: 'utf8' });
-      if (!out.error) return bin;
+      const out = safeSpawnSync(bin, ['--version'], { timeout: 8000, encoding: 'utf8' });
+      if (!out.error && out.status === 0) return bin;
     } catch { /* ignore */ }
   }
   return null;
@@ -105,12 +109,10 @@ function runLines(
   });
 }
 
-const PYTHON_HINT = 'In Termux run: pkg install python';
-
 /**
  * Install Python and Graphify when they are missing. Runs the package manager
  * this machine has, then pip. Every line goes to onLine, so the install log in
- * the app shows what happened.
+ * the app shows what happened. The user never has to install Python by hand.
  */
 export async function ensureGraphify(
   folder: string,
@@ -119,59 +121,70 @@ export async function ensureGraphify(
   if (isPhoneRuntime()) {
     return { ok: false, text: 'Graphify needs Python, and the phone app cannot run it. Use the desktop app or Termux to get the project map.' };
   }
+  const termux = isTermux() || (process.env.PREFIX || '').includes('com.termux');
   let python = pythonBin();
   if (!python) {
-    onLine('Python is missing. Trying to install it...');
+    onLine('Python is missing. Installing it now...');
     const installers: { cmd: string; args: string[] }[] = [];
-    if ((process.env.PREFIX || '').includes('com.termux')) {
+    if (termux) {
       installers.push({ cmd: 'pkg', args: ['install', '-y', 'python'] });
-    }
-    if (process.platform === 'linux') {
+    } else if (process.platform === 'linux') {
       installers.push({ cmd: 'sudo', args: ['-n', 'apt-get', 'install', '-y', 'python3', 'python3-pip'] });
       installers.push({ cmd: 'apt-get', args: ['install', '-y', 'python3', 'python3-pip'] });
       installers.push({ cmd: 'dnf', args: ['install', '-y', 'python3', 'python3-pip'] });
+    } else if (process.platform === 'darwin') {
+      installers.push({ cmd: 'brew', args: ['install', 'python'] });
     }
-    if (process.platform === 'darwin') installers.push({ cmd: 'brew', args: ['install', 'python'] });
     for (const step of installers) {
       onLine(`> ${step.cmd} ${step.args.join(' ')}`);
-      const result = await runLines(step.cmd, step.args, folder, onLine, 240_000);
+      // Do not stop on exit code 0: Python is only there when it runs.
+      await runLines(step.cmd, step.args, folder, onLine, 300_000);
       python = pythonBin();
       if (python) break;
-      if (result.code === 0) break;
     }
   }
   if (!python) {
-    return { ok: false, text: `Python is not installed, so Graphify is skipped. Install Python, then press Reinstall. ${PYTHON_HINT}` };
+    return { ok: false, text: termux
+      ? 'Python did not install, so the project map is skipped. Everything else works. Press Reinstall to try again.'
+      : 'Python did not install, so the project map is skipped. Everything else works.' };
   }
   onLine(`Python found: ${python}`);
 
-  const hasPip = await runLines(python, ['-m', 'pip', '--version'], folder, () => {}, 30_000);
+  let hasPip = await runLines(python, ['-m', 'pip', '--version'], folder, () => {}, 60_000);
   if (hasPip.code !== 0) {
-    onLine('pip is missing. Trying to add it...');
+    onLine('pip is missing. Installing it now...');
     await runLines(python, ['-m', 'ensurepip', '--upgrade'], folder, onLine, 120_000);
+    hasPip = await runLines(python, ['-m', 'pip', '--version'], folder, () => {}, 60_000);
+    if (hasPip.code !== 0 && termux) {
+      await runLines('pkg', ['install', '-y', 'python-pip'], folder, onLine, 240_000);
+    }
   }
 
   const base = ['-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', 'graphifyy'];
-  const tries = [base, [...base, '--user'], [...base, '--break-system-packages']];
+  const tries = [base, [...base, '--user'], [...base, '--break-system-packages'], [...base, '--break-system-packages', '--user']];
   let last = '';
   for (const args of tries) {
     onLine(`> ${python} ${args.join(' ')}`);
     const result = await runLines(python, args, folder, onLine, 300_000);
     last = result.out;
-    if (result.code === 0) {
-      onLine('Graphify is ready.');
-      return { ok: true, text: 'Graphify is ready. Press Build project map in Settings when you want a map.' };
-    }
+    if (result.code === 0) break;
     if (!/externally-managed|permission denied|no module named pip/i.test(result.out)) break;
   }
-  return { ok: false, text: `Graphify did not install. Run it by hand: pip install graphifyy. Last lines: ${last.trim().split('\n').slice(-3).join(' ')}` };
+  const check = await runLines(python, ['-c', 'import graphify'], folder, () => {}, 60_000);
+  if (check.code === 0) {
+    onLine('Graphify is ready.');
+    return { ok: true, text: 'Graphify is ready. Press Build project map in Settings when you want a map.' };
+  }
+  const tail = last.trim().split('\n').filter(Boolean).slice(-3).join(' ').slice(-300);
+  onLine(tail ? `Last lines: ${tail}` : 'pip gave no reply.');
+  return { ok: false, text: 'Graphify did not install, so the project map is skipped. Everything else works. Press Reinstall to try again.' };
 }
 
 /** Run Graphify on a folder. Returns a short result text. */
 export function buildGraph(folder: string): Promise<{ ok: boolean; text: string }> {
   return new Promise((resolve) => {
     if (!hasPython()) {
-      resolve({ ok: false, text: 'Python is not available on this device. Install Python, then: pip install graphifyy' });
+      resolve({ ok: false, text: 'Python is not available on this device, so the project map is skipped.' });
       return;
     }
     const python = safeSpawnSync('python3', ['--version'], { timeout: 3000 }).error ? 'python' : 'python3';

@@ -580,7 +580,7 @@ app.post('/api/engines/:id/install', async (req, res) => {
       const extrasText = await setupExtras();
       finish(0, extrasText + (lightPhoneInstall
         ? ' Note: this phone cannot run the big agent program, so Flock saved a light copy. Install it on the desktop app to run it.'
-        : ' Note: engines run from the desktop app; on a phone the install is kept for sync.'));
+        : ''));
     };
 
     if (!phone && hasNpmBinary()) {
