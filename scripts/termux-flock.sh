@@ -38,12 +38,6 @@ if ! node --version >/dev/null 2>&1; then
   exit 1
 fi
 
-# Graphify (the project map) needs Python. Install it here once, so the app
-# never stops to ask, and an engine install never fails on a missing Python.
-if ! command -v python3 >/dev/null 2>&1 && ! command -v python >/dev/null 2>&1; then
-  echo "Installing Python (needed for the project map)..."
-  pkg install -y python || echo "Python did not install. The rest of Flock still works."
-fi
 
 # Short start: type flock and it runs this script. Termux already has a
 # system program called flock, so this is a shell shortcut, not a new file.
@@ -62,12 +56,6 @@ done
 # A login shell reads .bash_profile, not .bashrc. Make it load .bashrc too.
 if [ -f "$HOME/.bashrc" ] && ! grep -q '\.bashrc' "$HOME/.bash_profile" 2>/dev/null; then
   printf '\n[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n' >> "$HOME/.bash_profile"
-fi
-# Graphify (the project map) needs Python. Install it here once, so the app
-# never stops to ask, and an engine install never fails on a missing Python.
-if ! command -v python3 >/dev/null 2>&1 && ! command -v python >/dev/null 2>&1; then
-  echo "Installing Python (needed for the project map)..."
-  pkg install -y python || echo "Python did not install. The rest of Flock still works."
 fi
 
 echo "Shortcut saved. Close Termux completely, open it again, then type: flock"

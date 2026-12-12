@@ -119,16 +119,19 @@ export async function ensureGraphify(
   onLine: (line: string) => void = () => {},
 ): Promise<{ ok: boolean; text: string }> {
   if (isPhoneRuntime()) {
-    return { ok: false, text: 'Graphify needs Python, and the phone app cannot run it. Use the desktop app or Termux to get the project map.' };
+    return { ok: false, text: 'The project map needs Python. The phone app cannot run it, so the map is skipped.' };
   }
-  const termux = isTermux() || (process.env.PREFIX || '').includes('com.termux');
+  // Termux has no ready-made packages for Graphify. Building them on a phone
+  // takes a long time and often fails, so the phone skips the map.
+  if (isTermux() || (process.env.PREFIX || '').includes('com.termux')) {
+    onLine('The project map needs a desktop computer. The phone skips it.');
+    return { ok: true, text: 'The project map needs a desktop computer, so the phone skips it. Everything else works.' };
+  }
   let python = pythonBin();
   if (!python) {
     onLine('Python is missing. Installing it now...');
     const installers: { cmd: string; args: string[] }[] = [];
-    if (termux) {
-      installers.push({ cmd: 'pkg', args: ['install', '-y', 'python'] });
-    } else if (process.platform === 'linux') {
+    if (process.platform === 'linux') {
       installers.push({ cmd: 'sudo', args: ['-n', 'apt-get', 'install', '-y', 'python3', 'python3-pip'] });
       installers.push({ cmd: 'apt-get', args: ['install', '-y', 'python3', 'python3-pip'] });
       installers.push({ cmd: 'dnf', args: ['install', '-y', 'python3', 'python3-pip'] });
@@ -144,9 +147,7 @@ export async function ensureGraphify(
     }
   }
   if (!python) {
-    return { ok: false, text: termux
-      ? 'Python did not install, so the project map is skipped. Everything else works. Press Reinstall to try again.'
-      : 'Python did not install, so the project map is skipped. Everything else works.' };
+    return { ok: false, text: 'Python did not install, so the project map is skipped. Everything else works.' };
   }
   onLine(`Python found: ${python}`);
 
@@ -154,10 +155,6 @@ export async function ensureGraphify(
   if (hasPip.code !== 0) {
     onLine('pip is missing. Installing it now...');
     await runLines(python, ['-m', 'ensurepip', '--upgrade'], folder, onLine, 120_000);
-    hasPip = await runLines(python, ['-m', 'pip', '--version'], folder, () => {}, 60_000);
-    if (hasPip.code !== 0 && termux) {
-      await runLines('pkg', ['install', '-y', 'python-pip'], folder, onLine, 240_000);
-    }
   }
 
   const base = ['-m', 'pip', 'install', '--quiet', '--disable-pip-version-check', 'graphifyy'];
@@ -177,7 +174,7 @@ export async function ensureGraphify(
   }
   const tail = last.trim().split('\n').filter(Boolean).slice(-3).join(' ').slice(-300);
   onLine(tail ? `Last lines: ${tail}` : 'pip gave no reply.');
-  return { ok: false, text: 'Graphify did not install, so the project map is skipped. Everything else works. Press Reinstall to try again.' };
+  return { ok: false, text: 'Graphify did not install, so the project map is skipped. Everything else works.' };
 }
 
 /** Run Graphify on a folder. Returns a short result text. */
@@ -196,12 +193,12 @@ export function buildGraph(folder: string): Promise<{ ok: boolean; text: string 
     let i = 0;
     const runNext = () => {
       if (i >= attempts.length) {
-        resolve({ ok: false, text: 'Graphify is not installed. Install it with: pip install graphifyy' });
+        resolve({ ok: false, text: 'The project map tool is not installed on this device, so the map is skipped.' });
         return;
       }
       const { cmd, args } = attempts[i++];
       const child = safeSpawn(cmd, args, { cwd: folder, env: process.env });
-      if (!child) { resolve({ ok: false, text: 'Python is not available on this device. Install Python, then: pip install graphifyy' }); return; }
+      if (!child) { resolve({ ok: false, text: 'Python is not available on this device, so the project map is skipped.' }); return; }
       let out = '';
       let err = '';
       child.stdout.on('data', (c: Buffer) => { out += c.toString(); });

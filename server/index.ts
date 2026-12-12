@@ -308,7 +308,10 @@ app.get('/api/projects/:id/graph', (req, res) => {
 app.post('/api/projects/:id/build-map', async (req, res) => {
   const project = vault.project(req.params.id);
   if (!project) return res.status(404).json({ ok: false, text: 'not found' });
-  if (!hasPython()) return res.json({ ok: false, text: 'Python is not installed on this device. Install Python, then: pip install graphifyy' });
+  if (isTermux() || (process.env.PREFIX || '').includes('com.termux')) {
+    return res.json({ ok: false, text: 'The project map needs a desktop computer, so the phone skips it.' });
+  }
+  if (!hasPython()) return res.json({ ok: false, text: 'Python is not installed on this device, so the project map is skipped.' });
   const result = await buildGraph(project.folder);
   res.json(result);
   emit({ type: 'state' });
